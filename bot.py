@@ -1,0 +1,430 @@
+#!/usr/bin/env python3
+"""
+Strange Spoon bot
+-----------------
+Looks in Google Drive for Shorts that are ready (a folder with short.json + the
+generated clips), builds the final vertical video (joined clips, narrator voice,
+word-by-word subtitles, hook text on the first frame) and uploads it to YouTube.
+
+Drive layout (inside the folder whose ID is in DRIVE_FOLDER_ID):
+    Pending/
+        2026-10-10_1/
+            short.json      <- written by Claude every morning
+            clip1.mp4       <- you drop the Veo / Sora clips here
+            clip2.mp4
+    Published/              <- finished folders are moved here automatically
+
+A folder that fails gets an ERROR.txt explaining why. Delete ERROR.txt to retry.
+
+Local test (no Google needed):
+    python bot.py --local path/to/folder [--fake-voice]
+"""
+import argparse
+import asyncio
+import datetime as dt
+import io
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FONTS_DIR = HERE / "fonts"
+FONT_NAME = "Anton"
+
+W, H, FPS = 1080, 1920, 30
+VOICE = os.environ.get("VOICE", "en-US-AndrewNeural")
+VOICE_RATE = os.environ.get("VOICE_RATE", "+0%")
+CLIP_VOLUME = float(os.environ.get("CLIP_VOLUME", "0.18"))  # Veo sound under the voice
+MAX_PER_RUN = int(os.environ.get("MAX_PER_RUN", "3"))
+CATEGORY_ID = os.environ.get("CATEGORY_ID", "27")  # 27 = Education
+VIDEO_EXT = (".mp4", ".mov", ".webm", ".mkv", ".m4v")
+
+
+# ----------------------------------------------------------------- utilities
+def run(cmd):
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise RuntimeError(f"Command failed: {' '.join(cmd[:4])}...\n{p.stderr[-2000:]}")
+    return p.stdout
+
+
+def duration(path):
+    out = run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+               "-of", "default=nw=1:nk=1", str(path)])
+    return float(out.strip())
+
+
+def has_audio(path):
+    out = run(["ffprobe", "-v", "error", "-select_streams", "a",
+               "-show_entries", "stream=index", "-of", "csv=p=0", str(path)])
+    return bool(out.strip())
+
+
+def load_short(text):
+    data = json.loads(text.lstrip("﻿").strip())
+    for key in ("title", "narration"):
+        if not data.get(key):
+            raise ValueError(f"short.json is missing '{key}'")
+    data.setdefault("description", "")
+    data.setdefault("tags", [])
+    data.setdefault("hook", "")
+    data.setdefault("clips", len(data.get("prompts", [])) or 2)
+    return data
+
+
+# ------------------------------------------------------------------- voice
+async def _edge_tts(text, out_mp3):
+    import edge_tts
+    words = []
+    com = edge_tts.Communicate(text, VOICE, rate=VOICE_RATE, boundary="WordBoundary")
+    with open(out_mp3, "wb") as f:
+        async for chunk in com.stream():
+            if chunk["type"] == "audio":
+                f.write(chunk["data"])
+            elif chunk["type"] == "WordBoundary":
+                start = chunk["offset"] / 1e7
+                words.append({"text": chunk["text"], "start": start,
+                              "end": start + chunk["duration"] / 1e7})
+    return words
+
+
+def make_voice(text, out_mp3, fake=False):
+    """Returns word timings [{text,start,end}] in seconds."""
+    if fake:  # offline test: a soft tone with evenly spaced fake words
+        tokens = text.split()
+        dur = max(2.0, len(tokens) * 0.36)
+        run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"sine=f=220:d={dur}",
+             "-af", "volume=0.15", str(out_mp3)])
+        step = dur / len(tokens)
+        return [{"text": t, "start": i * step, "end": (i + 1) * step - 0.03}
+                for i, t in enumerate(tokens)]
+    words = asyncio.run(_edge_tts(text, out_mp3))
+    if not words:
+        raise RuntimeError("The voice service returned no audio")
+    return words
+
+
+# --------------------------------------------------------------- subtitles
+def ass_time(t):
+    t = max(0.0, t)
+    cs = int(round(t * 100))
+    return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
+
+
+def ass_escape(s):
+    return s.replace("\\", "").replace("{", "(").replace("}", ")")
+
+
+def group_words(words, max_words=3, max_chars=16):
+    groups, cur = [], []
+    for w in words:
+        clean = w["text"].strip()
+        if not clean:
+            continue
+        cand = " ".join(x["text"] for x in cur + [w])
+        if cur and (len(cur) >= max_words or len(cand) > max_chars):
+            groups.append(cur)
+            cur = []
+        cur.append(w)
+        if re.search(r"[.!?,;:]$", clean):
+            groups.append(cur)
+            cur = []
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def wrap_hook(text, width=16):
+    lines, line = [], ""
+    for word in text.split():
+        if line and len(line) + 1 + len(word) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = f"{line} {word}".strip()
+    if line:
+        lines.append(line)
+    return "\\N".join(lines)
+
+
+def write_ass(path, words, offset, total, hook):
+    header = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sub,{FONT_NAME},118,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,8,3,2,60,60,560,1
+Style: Hook,{FONT_NAME},112,&H0000E5FF,&H00FFFFFF,&H00000000,&H78000000,0,0,0,0,100,100,1,0,1,9,4,8,70,70,300,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    lines = []
+    if hook:
+        lines.append(f"Dialogue: 1,{ass_time(0)},{ass_time(1.8)},Hook,,0,0,0,,"
+                     f"{{\\fad(0,250)}}{wrap_hook(ass_escape(hook.upper()))}")
+    groups = group_words(words)
+    for i, g in enumerate(groups):
+        start = g[0]["start"] + offset
+        end = (groups[i + 1][0]["start"] + offset) if i + 1 < len(groups) else g[-1]["end"] + offset + 0.4
+        end = min(end, total)
+        text = ass_escape(" ".join(w["text"] for w in g).upper())
+        pop = "{\\fscx88\\fscy88\\t(0,90,\\fscx106\\fscy106)\\t(90,160,\\fscx100\\fscy100)}"
+        lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Sub,,0,0,0,,{pop}{text}")
+    Path(path).write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
+
+
+# ------------------------------------------------------------------- video
+def build_video(short, clip_paths, workdir, out_path, fake_voice=False):
+    work = Path(workdir)
+    # 1) normalise every clip to 1080x1920, 30 fps, stereo audio
+    norm = []
+    for i, clip in enumerate(clip_paths):
+        dst = work / f"n{i}.mp4"
+        vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase,"
+              f"crop={W}:{H},fps={FPS},setsar=1,format=yuv420p")
+        cmd = ["ffmpeg", "-y", "-i", str(clip)]
+        if has_audio(clip):
+            amap = ["-map", "0:v:0", "-map", "0:a:0"]
+        else:
+            cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+            amap = ["-map", "0:v:0", "-map", "1:a:0", "-shortest"]
+        cmd += amap + ["-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                       "-c:a", "aac", "-ar", "48000", "-ac", "2", str(dst)]
+        run(cmd)
+        norm.append(dst)
+
+    # 2) join clips
+    lst = work / "list.txt"
+    lst.write_text("".join(f"file '{p.name}'\n" for p in norm))
+    joined = work / "joined.mp4"
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(joined)])
+    video_len = duration(joined)
+
+    # 3) narrator voice, sped up a little if it does not fit the clips
+    voice = work / "voice.mp3"
+    words = make_voice(short["narration"], voice, fake=fake_voice)
+    offset = 0.15
+    voice_len = duration(voice)
+    tempo = 1.0
+    if voice_len + offset + 0.3 > video_len:
+        tempo = min(1.2, (voice_len + offset + 0.3) / video_len)
+    for w in words:
+        w["start"] /= tempo
+        w["end"] /= tempo
+    spoken = voice_len / tempo
+    total = max(video_len, spoken + offset + 0.5)
+    pad = max(0.0, total - video_len)  # freeze last frame if voice is still longer
+
+    # 4) subtitles + hook
+    subs = work / "subs.ass"
+    write_ass(subs, words, offset, total, short.get("hook", ""))
+
+    # 5) final render
+    vf = f"tpad=stop_mode=clone:stop_duration={pad:.2f}," if pad > 0 else ""
+    vf += f"ass={subs.name}:fontsdir={FONTS_DIR}"
+    af = (f"[0:a]volume={CLIP_VOLUME},apad[bg];"
+          f"[1:a]atempo={tempo:.4f},adelay={int(offset*1000)}|{int(offset*1000)},volume=1.0[vo];"
+          f"[bg][vo]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95[a]")
+    p = subprocess.run(
+        ["ffmpeg", "-y", "-i", joined.name, "-i", voice.name,
+         "-filter_complex", f"[0:v]{vf}[v];{af}", "-map", "[v]", "-map", "[a]",
+         "-t", f"{total:.2f}", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+         "-pix_fmt", "yuv420p", "-r", str(FPS), "-c:a", "aac", "-b:a", "192k",
+         "-movflags", "+faststart", str(Path(out_path).resolve())],
+        capture_output=True, text=True, cwd=work)
+    if p.returncode != 0:
+        raise RuntimeError("Final render failed:\n" + p.stderr[-2000:])
+    return total
+
+
+# ------------------------------------------------------------------ google
+def google_services():
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+    creds = Credentials(
+        None,
+        refresh_token=os.environ["GOOGLE_REFRESH_TOKEN"],
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=os.environ["GOOGLE_CLIENT_ID"],
+        client_secret=os.environ["GOOGLE_CLIENT_SECRET"],
+    )
+    return (build("drive", "v3", credentials=creds, cache_discovery=False),
+            build("youtube", "v3", credentials=creds, cache_discovery=False))
+
+
+def drive_list(drive, parent, extra=""):
+    q = f"'{parent}' in parents and trashed = false" + (f" and {extra}" if extra else "")
+    items, token = [], None
+    while True:
+        r = drive.files().list(q=q, fields="nextPageToken, files(id,name,mimeType)",
+                               pageSize=200, pageToken=token,
+                               supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+        items += r.get("files", [])
+        token = r.get("nextPageToken")
+        if not token:
+            return items
+
+
+def drive_child_folder(drive, parent, name):
+    for f in drive_list(drive, parent, "mimeType = 'application/vnd.google-apps.folder'"):
+        if f["name"] == name:
+            return f["id"]
+    meta = {"name": name, "mimeType": "application/vnd.google-apps.folder", "parents": [parent]}
+    return drive.files().create(body=meta, fields="id", supportsAllDrives=True).execute()["id"]
+
+
+def drive_download(drive, file, dest):
+    from googleapiclient.http import MediaIoBaseDownload
+    if file["mimeType"] == "application/vnd.google-apps.document":
+        req = drive.files().export_media(fileId=file["id"], mimeType="text/plain")
+    else:
+        req = drive.files().get_media(fileId=file["id"], supportsAllDrives=True)
+    with io.FileIO(dest, "wb") as fh:
+        dl = MediaIoBaseDownload(fh, req, chunksize=8 * 1024 * 1024)
+        done = False
+        while not done:
+            _, done = dl.next_chunk()
+
+
+def drive_write_text(drive, parent, name, text):
+    from googleapiclient.http import MediaIoBaseUpload
+    media = MediaIoBaseUpload(io.BytesIO(text.encode()), mimetype="text/plain")
+    drive.files().create(body={"name": name, "parents": [parent]}, media_body=media,
+                         fields="id", supportsAllDrives=True).execute()
+
+
+def youtube_upload(youtube, video_path, short):
+    from googleapiclient.http import MediaFileUpload
+    desc = short["description"].strip()
+    if "#shorts" not in desc.lower():
+        desc += "\n\n#shorts"
+    status = {"privacyStatus": "public", "selfDeclaredMadeForKids": False,
+              "containsSyntheticMedia": True}
+    when = short.get("publish_at")
+    if when:
+        t = dt.datetime.fromisoformat(when.replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=dt.timezone.utc)
+        if t > dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=10):
+            status["privacyStatus"] = "private"
+            status["publishAt"] = t.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    body = {
+        "snippet": {
+            "title": short["title"][:100],
+            "description": desc[:4900],
+            "tags": short.get("tags", [])[:15],
+            "categoryId": CATEGORY_ID,
+            "defaultLanguage": "en",
+            "defaultAudioLanguage": "en",
+        },
+        "status": status,
+    }
+    media = MediaFileUpload(str(video_path), mimetype="video/mp4", resumable=True,
+                            chunksize=8 * 1024 * 1024)
+    req = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
+    resp = None
+    while resp is None:
+        _, resp = req.next_chunk()
+    return resp["id"], status.get("publishAt")
+
+
+# -------------------------------------------------------------------- main
+def process_drive():
+    root = os.environ["DRIVE_FOLDER_ID"]
+    drive, youtube = google_services()
+    pending = drive_child_folder(drive, root, "Pending")
+    published = drive_child_folder(drive, root, "Published")
+
+    folders = sorted(drive_list(drive, pending, "mimeType = 'application/vnd.google-apps.folder'"),
+                     key=lambda f: f["name"])
+    done = 0
+    for folder in folders:
+        if done >= MAX_PER_RUN:
+            print(f"Reached MAX_PER_RUN={MAX_PER_RUN}; the rest waits for the next run.")
+            break
+        files = drive_list(drive, folder["id"])
+        names = {f["name"].lower() for f in files}
+        if "error.txt" in names:
+            print(f"[{folder['name']}] has ERROR.txt, skipping (delete it to retry)")
+            continue
+        spec = next((f for f in files if f["name"].lower().startswith("short")), None)
+        clips = sorted((f for f in files if f["mimeType"].startswith("video/")
+                        or f["name"].lower().endswith(VIDEO_EXT)), key=lambda f: f["name"].lower())
+        if not spec:
+            print(f"[{folder['name']}] no short.json yet")
+            continue
+        if "published.txt" in names:  # uploaded but not moved last time
+            drive.files().update(fileId=folder["id"], addParents=published,
+                                 removeParents=pending, supportsAllDrives=True).execute()
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            try:
+                drive_download(drive, spec, tmp / "short.json")
+                short = load_short((tmp / "short.json").read_text(encoding="utf-8"))
+                need = int(short["clips"])
+                if len(clips) < need:
+                    print(f"[{folder['name']}] waiting for clips ({len(clips)}/{need})")
+                    continue
+                print(f"[{folder['name']}] building video from {len(clips)} clips...")
+                local = []
+                for i, c in enumerate(clips):
+                    dst = tmp / f"src{i}{Path(c['name']).suffix or '.mp4'}"
+                    drive_download(drive, c, dst)
+                    local.append(dst)
+                out = tmp / "final.mp4"
+                secs = build_video(short, local, tmp, out)
+                print(f"[{folder['name']}] video ready ({secs:.1f}s), uploading...")
+                vid, at = youtube_upload(youtube, out, short)
+                url = f"https://youtube.com/shorts/{vid}"
+                drive_write_text(drive, folder["id"], "published.txt",
+                                 f"{url}\nScheduled for: {at or 'published immediately'}\n")
+                drive.files().update(fileId=folder["id"], addParents=published,
+                                     removeParents=pending, supportsAllDrives=True).execute()
+                print(f"[{folder['name']}] uploaded: {url} (publish at: {at or 'now'})")
+                done += 1
+            except Exception as e:
+                traceback.print_exc()
+                try:
+                    drive_write_text(drive, folder["id"], "ERROR.txt",
+                                     f"{dt.datetime.now().isoformat()}\n{e}\n\n"
+                                     "Fix the problem and delete this file to retry.")
+                except Exception:
+                    pass
+    print(f"Done. Uploaded {done} short(s).")
+
+
+def process_local(folder, fake_voice):
+    folder = Path(folder)
+    short = load_short((folder / "short.json").read_text(encoding="utf-8"))
+    clips = sorted(p for p in folder.iterdir() if p.suffix.lower() in VIDEO_EXT
+                   and not p.name.startswith("final"))
+    out = folder / "final.mp4"
+    with tempfile.TemporaryDirectory() as tmp:
+        secs = build_video(short, clips, tmp, out, fake_voice=fake_voice)
+    print(f"Wrote {out} ({secs:.1f}s)")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--local", help="build final.mp4 from a local folder, no upload")
+    ap.add_argument("--fake-voice", action="store_true", help="offline test without the voice service")
+    a = ap.parse_args()
+    if not shutil.which("ffmpeg"):
+        sys.exit("ffmpeg is not installed")
+    if a.local:
+        process_local(a.local, a.fake_voice)
+    else:
+        process_drive()
