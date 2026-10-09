@@ -40,9 +40,9 @@ FONTS_DIR = HERE / "fonts"
 FONT_NAME = "Anton"
 
 W, H, FPS = 1080, 1920, 30
-VOICE = os.environ.get("VOICE", "en-US-BrianNeural")
-VOICE_RATE = os.environ.get("VOICE_RATE", "+8%")
-VOICE_PITCH = os.environ.get("VOICE_PITCH", "+3Hz")
+VOICE = os.environ.get("VOICE") or "en-US-BrianNeural"
+VOICE_RATE = os.environ.get("VOICE_RATE") or "+10%"
+VOICE_PITCH = os.environ.get("VOICE_PITCH") or "+3Hz"
 MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME", "0.10"))
 AUDIO_EXT = (".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac")
 CLIP_VOLUME = float(os.environ.get("CLIP_VOLUME", "0.18"))  # Veo sound under the voice
