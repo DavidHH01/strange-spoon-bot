@@ -396,6 +396,11 @@ def process_drive():
                 print(f"[{folder['name']}] uploaded: {url} (publish at: {at or 'now'})")
                 done += 1
             except Exception as e:
+                if any(k in str(e) for k in ("quotaExceeded", "uploadLimitExceeded",
+                                             "rateLimitExceeded", "dailyLimitExceeded")):
+                    print(f"[{folder['name']}] YouTube daily limit reached. "
+                          "Stopping; it will retry automatically on a later run.")
+                    break
                 traceback.print_exc()
                 try:
                     drive_write_text(drive, folder["id"], "ERROR.txt",
