@@ -26,6 +26,7 @@ import io
 import json
 import math
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -39,8 +40,11 @@ FONTS_DIR = HERE / "fonts"
 FONT_NAME = "Anton"
 
 W, H, FPS = 1080, 1920, 30
-VOICE = os.environ.get("VOICE", "en-US-AndrewNeural")
-VOICE_RATE = os.environ.get("VOICE_RATE", "+0%")
+VOICE = os.environ.get("VOICE", "en-US-BrianNeural")
+VOICE_RATE = os.environ.get("VOICE_RATE", "+8%")
+VOICE_PITCH = os.environ.get("VOICE_PITCH", "+3Hz")
+MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME", "0.10"))
+AUDIO_EXT = (".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac")
 CLIP_VOLUME = float(os.environ.get("CLIP_VOLUME", "0.18"))  # Veo sound under the voice
 MAX_PER_RUN = int(os.environ.get("MAX_PER_RUN", "3"))
 # with no fixed clip count, a folder is ready once its newest clip is this old
@@ -85,7 +89,7 @@ def load_short(text):
 async def _edge_tts(text, out_mp3):
     import edge_tts
     words = []
-    com = edge_tts.Communicate(text, VOICE, rate=VOICE_RATE, boundary="WordBoundary")
+    com = edge_tts.Communicate(text, VOICE, rate=VOICE_RATE, pitch=VOICE_PITCH, boundary="WordBoundary")
     with open(out_mp3, "wb") as f:
         async for chunk in com.stream():
             if chunk["type"] == "audio":
@@ -188,7 +192,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 # ------------------------------------------------------------------- video
-def build_video(short, clip_paths, workdir, out_path, fake_voice=False):
+def build_video(short, clip_paths, workdir, out_path, fake_voice=False, music=None):
     work = Path(workdir)
     # 1) normalise every clip to 1080x1920, 30 fps, stereo audio
     norm = []
@@ -244,9 +248,17 @@ def build_video(short, clip_paths, workdir, out_path, fake_voice=False):
     bg_tempo = f"atempo={1/slow:.4f}," if slow > 1 else ""
     af = (f"[0:a]{bg_tempo}volume={CLIP_VOLUME},apad[bg];"
           f"[1:a]atempo={tempo:.4f},adelay={int(offset*1000)}|{int(offset*1000)},volume=1.0[vo];"
-          f"[bg][vo]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95[a]")
+          )
+    inputs = ["-i", joined.name, "-i", voice.name]
+    if music:
+        inputs += ["-stream_loop", "-1", "-i", str(Path(music).resolve())]
+        af += (f"[2:a]aresample=48000,aformat=channel_layouts=stereo,volume={MUSIC_VOLUME},"
+               f"afade=t=in:d=0.8,afade=t=out:st={max(0.0, total-1.5):.2f}:d=1.5[mu];"
+               f"[bg][vo][mu]amix=inputs=3:duration=longest:normalize=0,alimiter=limit=0.95[a]")
+    else:
+        af += "[bg][vo]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95[a]"
     p = subprocess.run(
-        ["ffmpeg", "-y", "-i", joined.name, "-i", voice.name,
+        ["ffmpeg", "-y", *inputs,
          "-filter_complex", f"[0:v]{vf}[v];{af}", "-map", "[v]", "-map", "[a]",
          "-t", f"{total:.2f}", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
          "-pix_fmt", "yuv420p", "-r", str(FPS), "-c:a", "aac", "-b:a", "192k",
@@ -354,6 +366,10 @@ def process_drive():
     drive, youtube = google_services()
     pending = drive_child_folder(drive, root, "Pending")
     published = drive_child_folder(drive, root, "Published")
+    music_folder = drive_child_folder(drive, root, "Music")
+    tracks = [f for f in drive_list(drive, music_folder)
+              if f["mimeType"].startswith("audio/") or f["name"].lower().endswith(AUDIO_EXT)]
+    print(f"{len(tracks)} music track(s) available")
 
     folders = sorted(drive_list(drive, pending, "mimeType = 'application/vnd.google-apps.folder'"),
                      key=lambda f: f["name"])
@@ -405,7 +421,13 @@ def process_drive():
                     drive_download(drive, c, dst)
                     local.append(dst)
                 out = tmp / "final.mp4"
-                secs = build_video(short, local, tmp, out)
+                music = None
+                if tracks:
+                    pick = random.choice(tracks)
+                    music = tmp / f"music{Path(pick['name']).suffix or '.mp3'}"
+                    drive_download(drive, pick, music)
+                    print(f"[{folder['name']}] music: {pick['name']}")
+                secs = build_video(short, local, tmp, out, music=music)
                 print(f"[{folder['name']}] video ready ({secs:.1f}s), uploading...")
                 vid, at = youtube_upload(youtube, out, short)
                 url = f"https://youtube.com/shorts/{vid}"
@@ -438,7 +460,8 @@ def process_local(folder, fake_voice):
                    and not p.name.startswith("final"))
     out = folder / "final.mp4"
     with tempfile.TemporaryDirectory() as tmp:
-        secs = build_video(short, clips, tmp, out, fake_voice=fake_voice)
+        music = next((p for p in folder.iterdir() if p.suffix.lower() in AUDIO_EXT), None)
+        secs = build_video(short, clips, tmp, out, fake_voice=fake_voice, music=music)
     print(f"Wrote {out} ({secs:.1f}s)")
 
 
