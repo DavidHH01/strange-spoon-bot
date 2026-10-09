@@ -43,6 +43,8 @@ VOICE = os.environ.get("VOICE", "en-US-AndrewNeural")
 VOICE_RATE = os.environ.get("VOICE_RATE", "+0%")
 CLIP_VOLUME = float(os.environ.get("CLIP_VOLUME", "0.18"))  # Veo sound under the voice
 MAX_PER_RUN = int(os.environ.get("MAX_PER_RUN", "3"))
+# with no fixed clip count, a folder is ready once its newest clip is this old
+WAIT_MINUTES = int(os.environ.get("WAIT_MINUTES", "30"))
 CATEGORY_ID = os.environ.get("CATEGORY_ID", "27")  # 27 = Education
 VIDEO_EXT = (".mp4", ".mov", ".webm", ".mkv", ".m4v")
 
@@ -75,7 +77,7 @@ def load_short(text):
     data.setdefault("description", "")
     data.setdefault("tags", [])
     data.setdefault("hook", "")
-    data.setdefault("clips", len(data.get("prompts", [])) or 2)
+    data.setdefault("clips", 0)  # 0 = any number of clips
     return data
 
 
@@ -217,14 +219,18 @@ def build_video(short, clip_paths, workdir, out_path, fake_voice=False):
     words = make_voice(short["narration"], voice, fake=fake_voice)
     offset = 0.15
     voice_len = duration(voice)
-    tempo = 1.0
-    if voice_len + offset + 0.3 > video_len:
-        tempo = min(1.2, (voice_len + offset + 0.3) / video_len)
+    needed = voice_len + offset + 0.6
+    # if the clips are shorter than the voice: first a gentle slow motion (max 1.5x),
+    # then speak a little faster (max 1.12x), and only then freeze the last frame
+    slow = min(1.5, needed / video_len) if needed > video_len else 1.0
+    video_len *= slow
+    tempo = min(1.12, needed / video_len) if needed > video_len else 1.0
     for w in words:
         w["start"] /= tempo
         w["end"] /= tempo
     spoken = voice_len / tempo
-    total = max(video_len, spoken + offset + 0.5)
+    # end ~1.5 s after the voice: no long silent tail if the clip is longer
+    total = max(min(video_len, spoken + offset + 1.5), spoken + offset + 0.5)
     pad = max(0.0, total - video_len)  # freeze last frame if voice is still longer
 
     # 4) subtitles + hook
@@ -232,9 +238,11 @@ def build_video(short, clip_paths, workdir, out_path, fake_voice=False):
     write_ass(subs, words, offset, total, short.get("hook", ""))
 
     # 5) final render
-    vf = f"tpad=stop_mode=clone:stop_duration={pad:.2f}," if pad > 0 else ""
+    vf = f"setpts={slow:.4f}*PTS," if slow > 1 else ""
+    vf += f"tpad=stop_mode=clone:stop_duration={pad:.2f}," if pad > 0 else ""
     vf += f"ass={subs.name}:fontsdir={FONTS_DIR}"
-    af = (f"[0:a]volume={CLIP_VOLUME},apad[bg];"
+    bg_tempo = f"atempo={1/slow:.4f}," if slow > 1 else ""
+    af = (f"[0:a]{bg_tempo}volume={CLIP_VOLUME},apad[bg];"
           f"[1:a]atempo={tempo:.4f},adelay={int(offset*1000)}|{int(offset*1000)},volume=1.0[vo];"
           f"[bg][vo]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95[a]")
     p = subprocess.run(
@@ -268,7 +276,7 @@ def drive_list(drive, parent, extra=""):
     q = f"'{parent}' in parents and trashed = false" + (f" and {extra}" if extra else "")
     items, token = [], None
     while True:
-        r = drive.files().list(q=q, fields="nextPageToken, files(id,name,mimeType)",
+        r = drive.files().list(q=q, fields="nextPageToken, files(id,name,mimeType,createdTime,modifiedTime)",
                                pageSize=200, pageToken=token,
                                supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
         items += r.get("files", [])
@@ -375,9 +383,21 @@ def process_drive():
                 drive_download(drive, spec, tmp / "short.json")
                 short = load_short((tmp / "short.json").read_text(encoding="utf-8"))
                 need = int(short["clips"])
-                if len(clips) < need:
+                if not clips:
+                    print(f"[{folder['name']}] waiting for clips")
+                    continue
+                if need and len(clips) < need:
                     print(f"[{folder['name']}] waiting for clips ({len(clips)}/{need})")
                     continue
+                if not need:
+                    newest = max(dt.datetime.fromisoformat(
+                        max(c.get("createdTime", ""), c.get("modifiedTime", "")).replace("Z", "+00:00"))
+                        for c in clips)
+                    age = (dt.datetime.now(dt.timezone.utc) - newest).total_seconds() / 60
+                    if age < WAIT_MINUTES:
+                        print(f"[{folder['name']}] {len(clips)} clip(s); waiting in case more "
+                              f"are coming ({age:.0f}/{WAIT_MINUTES} min)")
+                        continue
                 print(f"[{folder['name']}] building video from {len(clips)} clips...")
                 local = []
                 for i, c in enumerate(clips):
