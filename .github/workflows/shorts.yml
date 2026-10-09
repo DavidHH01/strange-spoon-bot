@@ -33,4 +33,6 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
           DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          VOICE: ${{ vars.VOICE }}
+          VOICE_RATE: ${{ vars.VOICE_RATE }}
         run: python bot.py
