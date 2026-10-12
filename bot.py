@@ -32,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 
@@ -111,9 +112,79 @@ def make_voice(text, out_mp3, fake=False):
         step = dur / len(tokens)
         return [{"text": t, "start": i * step, "end": (i + 1) * step - 0.03}
                 for i, t in enumerate(tokens)]
-    words = asyncio.run(_edge_tts(text, out_mp3))
-    if not words:
-        raise RuntimeError("The voice service returned no audio")
+    engine = (os.environ.get("VOICE_ENGINE") or "edge").lower()
+    if engine != "kokoro":
+        for attempt in range(3):
+            try:
+                words = asyncio.run(_edge_tts(text, out_mp3))
+                if words:
+                    return words
+                raise RuntimeError("no audio returned")
+            except Exception as e:
+                print(f"Edge voice failed (attempt {attempt + 1}/3): {str(e)[:150]}")
+                time.sleep(5)
+        print("Edge voice is unavailable: using the backup voice (Kokoro).")
+    try:
+        return _kokoro_tts(text, out_mp3)
+    except Exception as e:
+        raise VoiceUnavailable(f"No voice engine worked: {e}") from e
+
+
+class VoiceUnavailable(RuntimeError):
+    """Temporary: the folder is retried on the next run instead of getting ERROR.txt."""
+
+
+def _ensure_kokoro():
+    try:
+        import kokoro  # noqa: F401
+        import soundfile  # noqa: F401
+    except ImportError:
+        print("Installing the backup voice (first time in this run, ~2 min)...")
+        pip = [sys.executable, "-m", "pip", "install", "-q"]
+        subprocess.run(pip + ["torch", "--index-url", "https://download.pytorch.org/whl/cpu"], check=True)
+        subprocess.run(pip + ["kokoro>=0.9.4", "soundfile"], check=True)
+
+
+def _kokoro_tts(text, out_mp3):
+    """Open-source voice that runs locally (no external service). Returns word timings."""
+    _ensure_kokoro()
+    import numpy as np
+    import soundfile as sf
+    from kokoro import KPipeline
+    voice = os.environ.get("KOKORO_VOICE") or "am_puck"
+    speed = float(os.environ.get("KOKORO_SPEED") or "1.1")
+    pipe = KPipeline(lang_code=voice[0], repo_id="hexgrad/Kokoro-82M")
+    chunks, words, t0 = [], [], 0.0
+    for r in pipe(text, voice=voice, speed=speed):
+        if r.audio is None:
+            continue
+        a = r.audio.cpu().numpy() if hasattr(r.audio, "cpu") else np.asarray(r.audio)
+        for tok in (getattr(r, "tokens", None) or []):
+            t = (tok.text or "").strip()
+            if not t:
+                continue
+            if not re.search(r"\w", t):  # punctuation: glue to the previous word
+                if words:
+                    words[-1]["text"] += t
+                continue
+            if tok.start_ts is None or tok.end_ts is None:
+                continue
+            words.append({"text": t, "start": t0 + tok.start_ts, "end": t0 + tok.end_ts})
+        chunks.append(a)
+        t0 += len(a) / 24000
+    if not chunks:
+        raise RuntimeError("the backup voice produced no audio")
+    if not words:  # no timestamps: spread the words by length
+        toks, pos = text.split(), 0
+        total_chars = sum(len(x) for x in toks)
+        for x in toks:
+            start = pos / total_chars * t0
+            pos += len(x)
+            words.append({"text": x, "start": start, "end": pos / total_chars * t0})
+    wav = str(out_mp3) + ".wav"
+    sf.write(wav, np.concatenate(chunks), 24000)
+    run(["ffmpeg", "-y", "-i", wav, "-b:a", "192k", str(out_mp3)])
+    print(f"Backup voice OK ({voice}, {t0:.1f}s, {len(words)} words)")
     return words
 
 
@@ -360,6 +431,25 @@ def youtube_upload(youtube, video_path, short):
     return resp["id"], status.get("publishAt")
 
 
+def make_thumbnail(video_path, out_jpg):
+    """A frame from the first second, while the yellow hook is on screen."""
+    run(["ffmpeg", "-y", "-ss", "0.6", "-i", str(video_path), "-frames:v", "1",
+         "-q:v", "3", str(out_jpg)])
+    return out_jpg
+
+
+def youtube_thumbnail(youtube, video_id, jpg):
+    """Custom thumbnail; needs a phone-verified channel. Never fails the upload."""
+    from googleapiclient.http import MediaFileUpload
+    try:
+        youtube.thumbnails().set(videoId=video_id,
+                                 media_body=MediaFileUpload(str(jpg), mimetype="image/jpeg")).execute()
+        return True
+    except Exception as e:
+        print(f"Thumbnail not set (the video is fine): {str(e)[:200]}")
+        return False
+
+
 # -------------------------------------------------------------------- main
 def process_drive():
     root = os.environ["DRIVE_FOLDER_ID"]
@@ -430,6 +520,8 @@ def process_drive():
                 secs = build_video(short, local, tmp, out, music=music)
                 print(f"[{folder['name']}] video ready ({secs:.1f}s), uploading...")
                 vid, at = youtube_upload(youtube, out, short)
+                if youtube_thumbnail(youtube, vid, make_thumbnail(out, tmp / "thumb.jpg")):
+                    print(f"[{folder['name']}] thumbnail set")
                 url = f"https://youtube.com/shorts/{vid}"
                 drive_write_text(drive, folder["id"], "published.txt",
                                  f"{url}\nScheduled for: {at or 'published immediately'}\n")
@@ -437,6 +529,9 @@ def process_drive():
                                      removeParents=pending, supportsAllDrives=True).execute()
                 print(f"[{folder['name']}] uploaded: {url} (publish at: {at or 'now'})")
                 done += 1
+            except VoiceUnavailable as e:
+                print(f"[{folder['name']}] {e}. Will retry on the next run.")
+                continue
             except Exception as e:
                 if any(k in str(e) for k in ("quotaExceeded", "uploadLimitExceeded",
                                              "rateLimitExceeded", "dailyLimitExceeded")):
