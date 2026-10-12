@@ -22,7 +22,7 @@ jobs:
           cache: pip
 
       - name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng
 
       - name: Install Python packages
         run: pip install -r requirements.txt
@@ -35,4 +35,6 @@ jobs:
           DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
           VOICE: ${{ vars.VOICE }}
           VOICE_RATE: ${{ vars.VOICE_RATE }}
+          VOICE_ENGINE: ${{ vars.VOICE_ENGINE }}
+          KOKORO_VOICE: ${{ vars.KOKORO_VOICE }}
         run: python bot.py
