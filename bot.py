@@ -44,6 +44,7 @@ W, H, FPS = 1080, 1920, 30
 VOICE = os.environ.get("VOICE") or "en-US-BrianNeural"
 VOICE_RATE = os.environ.get("VOICE_RATE") or "+10%"
 VOICE_PITCH = os.environ.get("VOICE_PITCH") or "+3Hz"
+SFX_VOLUME = float(os.environ.get("SFX_VOLUME") or "0.55")
 MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME", "0.10"))
 AUDIO_EXT = (".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac")
 CLIP_VOLUME = float(os.environ.get("CLIP_VOLUME", "0.18"))  # Veo sound under the voice
@@ -76,6 +77,8 @@ def has_audio(path):
 
 def load_short(text):
     data = json.loads(text.lstrip("﻿").strip())
+    if data.get("scenes") and not data.get("narration"):
+        data["narration"] = " ".join(sc["say"].strip() for sc in data["scenes"])
     for key in ("title", "narration"):
         if not data.get(key):
             raise ValueError(f"short.json is missing '{key}'")
@@ -107,8 +110,8 @@ def make_voice(text, out_mp3, fake=False):
     if fake:  # offline test: a soft tone with evenly spaced fake words
         tokens = text.split()
         dur = max(2.0, len(tokens) * 0.36)
-        run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"sine=f=220:d={dur}",
-             "-af", "volume=0.15", str(out_mp3)])
+        run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"anullsrc=r=24000:cl=mono:d={dur}",
+             "-t", str(dur), str(out_mp3)])
         step = dur / len(tokens)
         return [{"text": t, "start": i * step, "end": (i + 1) * step - 0.03}
                 for i, t in enumerate(tokens)]
@@ -231,7 +234,7 @@ def wrap_hook(text, width=16):
     return "\\N".join(lines)
 
 
-def write_ass(path, words, offset, total, hook):
+def write_ass(path, words, offset, total, hook, sub_margin=560):
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -241,7 +244,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Sub,{FONT_NAME},118,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,8,3,2,60,60,560,1
+Style: Sub,{FONT_NAME},118,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,8,3,2,60,60,{sub_margin},1
 Style: Hook,{FONT_NAME},112,&H0000E5FF,&H00FFFFFF,&H00000000,&H78000000,0,0,0,0,100,100,1,0,1,9,4,8,70,70,300,1
 
 [Events]
@@ -263,8 +266,29 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 # ------------------------------------------------------------------- video
+def build_stickman(short, work, fake_voice=False):
+    """Animated stickman video drawn in code (no clips). Returns joined.mp4, voice, words."""
+    import stickman
+    short.setdefault("narration", stickman.narration_of(short))
+    voice = work / "voice.mp3"
+    words = make_voice(short["narration"], voice, fake=fake_voice)
+    offset = 0.15
+    total = duration(voice) + offset + 0.9
+    shifted = [dict(w, start=w["start"] + offset, end=w["end"] + offset) for w in words]
+    anim, sfx = work / "anim.mp4", work / "sfx.wav"
+    stickman.render(short, shifted, total, anim, sfx_wav=sfx)
+    joined = work / "joined.mp4"
+    run(["ffmpeg", "-y", "-i", str(anim), "-i", str(sfx), "-map", "0:v", "-map", "1:a",
+         "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-t", f"{total:.2f}", str(joined)])
+    return joined, voice, words
+
+
 def build_video(short, clip_paths, workdir, out_path, fake_voice=False, music=None):
     work = Path(workdir)
+    if short.get("scenes"):
+        joined, voice, words = build_stickman(short, work, fake_voice)
+        return _finish(short, work, joined, voice, words, out_path, music,
+                       clip_volume=SFX_VOLUME, sub_margin=250)
     # 1) normalise every clip to 1080x1920, 30 fps, stereo audio
     norm = []
     for i, clip in enumerate(clip_paths):
@@ -292,6 +316,12 @@ def build_video(short, clip_paths, workdir, out_path, fake_voice=False, music=No
     # 3) narrator voice, sped up a little if it does not fit the clips
     voice = work / "voice.mp3"
     words = make_voice(short["narration"], voice, fake=fake_voice)
+    return _finish(short, work, joined, voice, words, out_path, music)
+
+
+def _finish(short, work, joined, voice, words, out_path, music, clip_volume=None, sub_margin=560):
+    """Fit the voice to the video, add subtitles, hook, music and render the final mp4."""
+    video_len = duration(joined)
     offset = 0.15
     voice_len = duration(voice)
     needed = voice_len + offset + 0.6
@@ -310,14 +340,14 @@ def build_video(short, clip_paths, workdir, out_path, fake_voice=False, music=No
 
     # 4) subtitles + hook
     subs = work / "subs.ass"
-    write_ass(subs, words, offset, total, short.get("hook", ""))
+    write_ass(subs, words, offset, total, short.get("hook", ""), sub_margin)
 
     # 5) final render
     vf = f"setpts={slow:.4f}*PTS," if slow > 1 else ""
     vf += f"tpad=stop_mode=clone:stop_duration={pad:.2f}," if pad > 0 else ""
     vf += f"ass={subs.name}:fontsdir={FONTS_DIR}"
     bg_tempo = f"atempo={1/slow:.4f}," if slow > 1 else ""
-    af = (f"[0:a]{bg_tempo}volume={CLIP_VOLUME},apad[bg];"
+    af = (f"[0:a]{bg_tempo}volume={CLIP_VOLUME if clip_volume is None else clip_volume},apad[bg];"
           f"[1:a]atempo={tempo:.4f},adelay={int(offset*1000)}|{int(offset*1000)},volume=1.0[vo];"
           )
     inputs = ["-i", joined.name, "-i", voice.name]
@@ -399,6 +429,8 @@ def drive_write_text(drive, parent, name, text):
 def youtube_upload(youtube, video_path, short):
     from googleapiclient.http import MediaFileUpload
     desc = short["description"].strip()
+    if short.get("scenes") and "twemoji" not in desc.lower():
+        desc += "\n\nEmoji graphics: Twemoji (CC-BY 4.0)"
     if "#shorts" not in desc.lower():
         desc += "\n\n#shorts"
     status = {"privacyStatus": "public", "selfDeclaredMadeForKids": False,
@@ -489,13 +521,16 @@ def process_drive():
                 drive_download(drive, spec, tmp / "short.json")
                 short = load_short((tmp / "short.json").read_text(encoding="utf-8"))
                 need = int(short["clips"])
-                if not clips:
+                if short.get("scenes"):
+                    clips, need = [], -1  # animated in code: nothing to wait for
+                    print(f"[{folder['name']}] building stickman animation...")
+                elif not clips:
                     print(f"[{folder['name']}] waiting for clips")
                     continue
-                if need and len(clips) < need:
+                if need > 0 and len(clips) < need:
                     print(f"[{folder['name']}] waiting for clips ({len(clips)}/{need})")
                     continue
-                if not need:
+                if need == 0:
                     newest = max(dt.datetime.fromisoformat(
                         max(c.get("createdTime", ""), c.get("modifiedTime", "")).replace("Z", "+00:00"))
                         for c in clips)
@@ -504,7 +539,8 @@ def process_drive():
                         print(f"[{folder['name']}] {len(clips)} clip(s); waiting in case more "
                               f"are coming ({age:.0f}/{WAIT_MINUTES} min)")
                         continue
-                print(f"[{folder['name']}] building video from {len(clips)} clips...")
+                if clips:
+                    print(f"[{folder['name']}] building video from {len(clips)} clips...")
                 local = []
                 for i, c in enumerate(clips):
                     dst = tmp / f"src{i}{Path(c['name']).suffix or '.mp4'}"

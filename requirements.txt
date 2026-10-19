@@ -1,3 +1,6 @@
 edge-tts==7.2.8
 google-api-python-client>=2.150
 google-auth>=2.35
+cairocffi>=1.7
+cairosvg>=2.7
+numpy>=1.26
