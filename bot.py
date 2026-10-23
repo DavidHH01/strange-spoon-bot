@@ -269,14 +269,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 def build_stickman(short, work, fake_voice=False):
     """Animated stickman video drawn in code (no clips). Returns joined.mp4, voice, words."""
     import stickman
+    renderer = stickman
+    if short.get("format") == "explainer":
+        import explainer as renderer
     short.setdefault("narration", stickman.narration_of(short))
     voice = work / "voice.mp3"
     words = make_voice(short["narration"], voice, fake=fake_voice)
     offset = 0.15
-    total = duration(voice) + offset + 0.9
+    total = duration(voice) + offset + (2.2 if short.get("format") == "explainer" else 0.9)
     shifted = [dict(w, start=w["start"] + offset, end=w["end"] + offset) for w in words]
     anim, sfx = work / "anim.mp4", work / "sfx.wav"
-    stickman.render(short, shifted, total, anim, sfx_wav=sfx)
+    renderer.render(short, shifted, total, anim, sfx_wav=sfx)
     joined = work / "joined.mp4"
     run(["ffmpeg", "-y", "-i", str(anim), "-i", str(sfx), "-map", "0:v", "-map", "1:a",
          "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-t", f"{total:.2f}", str(joined)])
@@ -287,8 +290,9 @@ def build_video(short, clip_paths, workdir, out_path, fake_voice=False, music=No
     work = Path(workdir)
     if short.get("scenes"):
         joined, voice, words = build_stickman(short, work, fake_voice)
+        explainer_fmt = short.get("format") == "explainer"
         return _finish(short, work, joined, voice, words, out_path, music,
-                       clip_volume=SFX_VOLUME, sub_margin=250)
+                       clip_volume=SFX_VOLUME, sub_margin=250, burn_subs=not explainer_fmt)
     # 1) normalise every clip to 1080x1920, 30 fps, stereo audio
     norm = []
     for i, clip in enumerate(clip_paths):
@@ -319,7 +323,8 @@ def build_video(short, clip_paths, workdir, out_path, fake_voice=False, music=No
     return _finish(short, work, joined, voice, words, out_path, music)
 
 
-def _finish(short, work, joined, voice, words, out_path, music, clip_volume=None, sub_margin=560):
+def _finish(short, work, joined, voice, words, out_path, music, clip_volume=None, sub_margin=560,
+            burn_subs=True):
     """Fit the voice to the video, add subtitles, hook, music and render the final mp4."""
     video_len = duration(joined)
     offset = 0.15
@@ -340,7 +345,10 @@ def _finish(short, work, joined, voice, words, out_path, music, clip_volume=None
 
     # 4) subtitles + hook
     subs = work / "subs.ass"
-    write_ass(subs, words, offset, total, short.get("hook", ""), sub_margin)
+    if burn_subs:
+        write_ass(subs, words, offset, total, short.get("hook", ""), sub_margin)
+    else:  # the renderer already draws captions and the question
+        write_ass(subs, [], offset, total, "", sub_margin)
 
     # 5) final render
     vf = f"setpts={slow:.4f}*PTS," if slow > 1 else ""
