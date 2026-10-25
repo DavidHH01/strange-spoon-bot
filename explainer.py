@@ -30,7 +30,7 @@ import cairocffi as cairo
 import stickman as sm
 
 W, H, FPS = 1080, 1920, 30
-STAGE_TOP, STAGE_BOT = 430, 1250
+STAGE_TOP, STAGE_BOT = 470, 1100
 FONT = "Poppins"
 TRANS = 0.32
 
@@ -590,10 +590,10 @@ def draw_scene(ctx, sc, idx, lt, dur, tm, alpha, shift):
 def draw_header(ctx, short, tm):
     k = smooth(tm / 0.5)
     if short.get("label"):
-        text(ctx, short["label"].upper(), W / 2, 150, 30, C("orange"), alpha=k, max_w=W * 0.86, spacing=3)
+        text(ctx, short["label"].upper(), W / 2, 212, 30, C("orange"), alpha=k, max_w=W * 0.86, spacing=3)
     lines = wrap(ctx, short.get("question", ""), 66, W * 0.86)[:3]
     for i, l in enumerate(lines):
-        text(ctx, l, W / 2, 232 + i * 80, 66, C("white"), alpha=k)
+        text(ctx, l, W / 2, 290 + i * 76, 62, C("white"), alpha=k)
 
 
 def caption_groups(words, max_words=4, max_chars=22):
@@ -635,7 +635,7 @@ def draw_captions(ctx, groups, tm):
         space = text_w(ctx, " ")
         total = sum(text_w(ctx, w) for w in words) + space * (len(words) - 1)
     pop = back(clamp((tm - g[0]["start"]) / 0.18), 2.0)
-    y = 1440
+    y = 1215
     x = W / 2 - total / 2
     ctx.save()
     ctx.translate(W / 2, y); ctx.scale(lerp(0.9, 1, pop), lerp(0.9, 1, pop)); ctx.translate(-W / 2, -y)
@@ -655,7 +655,7 @@ def draw_captions(ctx, groups, tm):
 
 
 def draw_progress(ctx, tm, total):
-    y = 1325
+    y = 1290
     ctx.set_source_rgba(1, 1, 1, 0.12)
     rrect(ctx, 90, y - 4, W - 180, 8, 4); ctx.fill()
     ctx.set_source_rgb(*C("orange"))
