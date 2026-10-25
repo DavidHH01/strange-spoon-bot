@@ -43,8 +43,10 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
           DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
-          VOICE: ${{ vars.VOICE }}
+          VOICE: ${{ vars.VOICE_NAME }}
           VOICE_RATE: ${{ vars.VOICE_RATE }}
+          VOICE_PITCH: ${{ vars.VOICE_PITCH }}
+          MUSIC_VOLUME: ${{ vars.MUSIC_VOLUME }}
           VOICE_ENGINE: ${{ vars.VOICE_ENGINE }}
           KOKORO_VOICE: ${{ vars.KOKORO_VOICE }}
         run: python bot.py
