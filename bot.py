@@ -635,6 +635,33 @@ def process_drive():
     print(f"Done. Uploaded {done} short(s).")
 
 
+def save_run_log(text):
+    """Keeps the output of the last runs in Drive > last_run_log.txt (newest first)."""
+    try:
+        from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
+        drive, _ = google_services()
+        root = os.environ["DRIVE_FOLDER_ID"]
+        old = next((f for f in drive_list(drive, root) if f["name"] == "last_run_log.txt"), None)
+        prev = ""
+        if old:
+            buf = io.BytesIO()
+            dl = MediaIoBaseDownload(buf, drive.files().get_media(fileId=old["id"]))
+            done_ = False
+            while not done_:
+                _, done_ = dl.next_chunk()
+            prev = buf.getvalue().decode("utf-8", "ignore")
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        body = (f"===== run {stamp} =====\n{text}\n" + prev)[:60000]
+        media = MediaIoBaseUpload(io.BytesIO(body.encode()), mimetype="text/plain")
+        if old:
+            drive.files().update(fileId=old["id"], media_body=media, supportsAllDrives=True).execute()
+        else:
+            drive.files().create(body={"name": "last_run_log.txt", "parents": [root]},
+                                 media_body=media, fields="id", supportsAllDrives=True).execute()
+    except Exception as e:
+        print(f"Could not save the run log: {e}")
+
+
 def process_local(folder, fake_voice):
     folder = Path(folder)
     short = load_short((folder / "short.json").read_text(encoding="utf-8"))
@@ -657,4 +684,28 @@ if __name__ == "__main__":
     if a.local:
         process_local(a.local, a.fake_voice)
     else:
-        process_drive()
+        log = io.StringIO()
+
+        class _Tee:
+            def __init__(self, *streams):
+                self.streams = streams
+
+            def write(self, data):
+                for st in self.streams:
+                    st.write(data)
+                return len(data)
+
+            def flush(self):
+                for st in self.streams:
+                    st.flush()
+
+        sys.stdout = _Tee(sys.__stdout__, log)
+        sys.stderr = _Tee(sys.__stderr__, log)
+        try:
+            process_drive()
+        except Exception:
+            traceback.print_exc()
+            raise
+        finally:
+            sys.stdout, sys.stderr = sys.__stdout__, sys.__stderr__
+            save_run_log(log.getvalue())
