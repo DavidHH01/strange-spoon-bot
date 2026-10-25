@@ -41,11 +41,11 @@ FONTS_DIR = HERE / "fonts"
 FONT_NAME = "Anton"
 
 W, H, FPS = 1080, 1920, 30
-VOICE = os.environ.get("VOICE") or "en-US-BrianNeural"
-VOICE_RATE = os.environ.get("VOICE_RATE") or "+10%"
-VOICE_PITCH = os.environ.get("VOICE_PITCH") or "+3Hz"
-SFX_VOLUME = float(os.environ.get("SFX_VOLUME") or "0.55")
-MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME", "0.10"))
+VOICE = os.environ.get("VOICE") or "en-US-BrianMultilingualNeural"
+VOICE_RATE = os.environ.get("VOICE_RATE") or "+12%"
+VOICE_PITCH = os.environ.get("VOICE_PITCH") or "+2Hz"
+SFX_VOLUME = float(os.environ.get("SFX_VOLUME") or "0.35")
+MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME") or "0.07")
 AUDIO_EXT = (".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac")
 CLIP_VOLUME = float(os.environ.get("CLIP_VOLUME", "0.18"))  # Veo sound under the voice
 MAX_PER_RUN = int(os.environ.get("MAX_PER_RUN", "3"))
@@ -356,16 +356,23 @@ def _finish(short, work, joined, voice, words, out_path, music, clip_volume=None
     vf += f"ass={subs.name}:fontsdir={FONTS_DIR}"
     bg_tempo = f"atempo={1/slow:.4f}," if slow > 1 else ""
     af = (f"[0:a]{bg_tempo}volume={CLIP_VOLUME if clip_volume is None else clip_volume},apad[bg];"
-          f"[1:a]atempo={tempo:.4f},adelay={int(offset*1000)}|{int(offset*1000)},volume=1.0[vo];"
+          f"[1:a]atempo={tempo:.4f},adelay={int(offset*1000)}|{int(offset*1000)},"
+          f"aresample=48000,aformat=channel_layouts=stereo,"
+          f"highpass=f=80,equalizer=f=3500:t=q:w=1:g=3,"
+          f"acompressor=threshold=0.08:ratio=4:attack=5:release=120:makeup=2,volume=1.4[vo];"
           )
     inputs = ["-i", joined.name, "-i", voice.name]
     if music:
         inputs += ["-stream_loop", "-1", "-i", str(Path(music).resolve())]
         af += (f"[2:a]aresample=48000,aformat=channel_layouts=stereo,volume={MUSIC_VOLUME},"
                f"afade=t=in:d=0.8,afade=t=out:st={max(0.0, total-1.5):.2f}:d=1.5[mu];"
-               f"[bg][vo][mu]amix=inputs=3:duration=longest:normalize=0,alimiter=limit=0.95[a]")
+               f"[vo]asplit=2[vo1][vo2];"
+               f"[mu][vo2]sidechaincompress=threshold=0.03:ratio=6:attack=30:release=400[mud];"
+               f"[bg][vo1][mud]amix=inputs=3:duration=longest:normalize=0,"
+               f"loudnorm=I=-14:TP=-1.5:LRA=9,alimiter=limit=0.95[a]")
     else:
-        af += "[bg][vo]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95[a]"
+        af += ("[bg][vo]amix=inputs=2:duration=longest:normalize=0,"
+               "loudnorm=I=-14:TP=-1.5:LRA=9,alimiter=limit=0.95[a]")
     p = subprocess.run(
         ["ffmpeg", "-y", *inputs,
          "-filter_complex", f"[0:v]{vf}[v];{af}", "-map", "[v]", "-map", "[a]",
@@ -491,6 +498,41 @@ def youtube_thumbnail(youtube, video_id, jpg):
 
 
 # -------------------------------------------------------------------- main
+def redo_published(drive, youtube, pending, published):
+    """A Published folder containing REDO.txt is rebuilt: its YouTube video is deleted and
+    the folder goes back to Pending, so the next step renders and uploads it again."""
+    for folder in drive_list(drive, published, "mimeType = 'application/vnd.google-apps.folder'"):
+        files = drive_list(drive, folder["id"])
+        redo = next((f for f in files if f["name"].lower() == "redo.txt"), None)
+        if not redo:
+            continue
+        pub = next((f for f in files if f["name"].lower() == "published.txt"), None)
+        try:
+            if pub:
+                buf = io.BytesIO()
+                from googleapiclient.http import MediaIoBaseDownload
+                dl = MediaIoBaseDownload(buf, drive.files().get_media(fileId=pub["id"]))
+                done_ = False
+                while not done_:
+                    _, done_ = dl.next_chunk()
+                m = re.search(r"shorts/([\w-]{6,})", buf.getvalue().decode("utf-8", "ignore"))
+                if m:
+                    try:
+                        youtube.videos().delete(id=m.group(1)).execute()
+                        print(f"[{folder['name']}] REDO: deleted YouTube video {m.group(1)}")
+                    except Exception as e:
+                        print(f"[{folder['name']}] REDO: could not delete video ({str(e)[:120]})")
+                drive.files().update(fileId=pub["id"], body={"name": "old_published.txt"},
+                                     supportsAllDrives=True).execute()
+            drive.files().update(fileId=redo["id"], body={"name": "redo_done.txt"},
+                                 supportsAllDrives=True).execute()
+            drive.files().update(fileId=folder["id"], addParents=pending, removeParents=published,
+                                 supportsAllDrives=True).execute()
+            print(f"[{folder['name']}] REDO: moved back to Pending")
+        except Exception as e:
+            print(f"[{folder['name']}] REDO failed: {e}")
+
+
 def process_drive():
     root = os.environ["DRIVE_FOLDER_ID"]
     drive, youtube = google_services()
@@ -500,6 +542,7 @@ def process_drive():
     tracks = [f for f in drive_list(drive, music_folder)
               if f["mimeType"].startswith("audio/") or f["name"].lower().endswith(AUDIO_EXT)]
     print(f"{len(tracks)} music track(s) available")
+    redo_published(drive, youtube, pending, published)
 
     folders = sorted(drive_list(drive, pending, "mimeType = 'application/vnd.google-apps.folder'"),
                      key=lambda f: f["name"])
