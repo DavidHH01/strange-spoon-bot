@@ -53,7 +53,6 @@ jobs:
           VOICE: ${{ vars.VOICE_NAME }}
           VOICE_RATE: ${{ vars.VOICE_RATE }}
           VOICE_PITCH: ${{ vars.VOICE_PITCH }}
-          MUSIC_VOLUME: ${{ vars.MUSIC_VOLUME }}
           VOICE_ENGINE: ${{ vars.VOICE_ENGINE }}
           KOKORO_VOICE: ${{ vars.KOKORO_VOICE }}
         run: python bot.py

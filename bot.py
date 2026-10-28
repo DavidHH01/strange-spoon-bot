@@ -45,7 +45,7 @@ VOICE = os.environ.get("VOICE") or "en-US-BrianMultilingualNeural"
 VOICE_RATE = os.environ.get("VOICE_RATE") or "+12%"
 VOICE_PITCH = os.environ.get("VOICE_PITCH") or "+2Hz"
 SFX_VOLUME = float(os.environ.get("SFX_VOLUME") or "0.35")
-MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME") or "0.07")
+MUSIC_GAP = float(os.environ.get("MUSIC_GAP") or "21")  # dB the music sits under the voice
 AUDIO_EXT = (".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac")
 CLIP_VOLUME = float(os.environ.get("CLIP_VOLUME", "0.18"))  # Veo sound under the voice
 MAX_PER_RUN = int(os.environ.get("MAX_PER_RUN", "3"))
@@ -359,20 +359,23 @@ def _finish(short, work, joined, voice, words, out_path, music, clip_volume=None
           f"[1:a]atempo={tempo:.4f},adelay={int(offset*1000)}|{int(offset*1000)},"
           f"aresample=48000,aformat=channel_layouts=stereo,"
           f"highpass=f=80,equalizer=f=3500:t=q:w=1:g=3,"
-          f"acompressor=threshold=0.08:ratio=4:attack=5:release=120:makeup=2,volume=1.4[vo];"
+          f"acompressor=threshold=0.08:ratio=4:attack=5:release=120:makeup=2,"
+          f"loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000[vo];"
           )
     inputs = ["-i", joined.name, "-i", voice.name]
     if music:
         inputs += ["-stream_loop", "-1", "-i", str(Path(music).resolve())]
-        af += (f"[2:a]aresample=48000,aformat=channel_layouts=stereo,volume={MUSIC_VOLUME},"
+        # the music is levelled to a fixed loudness MUSIC_GAP dB under the voice, whatever the track
+        af += (f"[2:a]aresample=48000,aformat=channel_layouts=stereo,"
+               f"loudnorm=I={-16 - MUSIC_GAP}:TP=-8:LRA=7,aresample=48000,"
                f"afade=t=in:d=0.8,afade=t=out:st={max(0.0, total-1.5):.2f}:d=1.5[mu];"
                f"[vo]asplit=2[vo1][vo2];"
                f"[mu][vo2]sidechaincompress=threshold=0.03:ratio=6:attack=30:release=400[mud];"
                f"[bg][vo1][mud]amix=inputs=3:duration=longest:normalize=0,"
-               f"loudnorm=I=-14:TP=-1.5:LRA=9,alimiter=limit=0.95[a]")
+               f"volume=2dB,alimiter=limit=0.95[a]")
     else:
         af += ("[bg][vo]amix=inputs=2:duration=longest:normalize=0,"
-               "loudnorm=I=-14:TP=-1.5:LRA=9,alimiter=limit=0.95[a]")
+               "volume=2dB,alimiter=limit=0.95[a]")
     p = subprocess.run(
         ["ffmpeg", "-y", *inputs,
          "-filter_complex", f"[0:v]{vf}[v];{af}", "-map", "[v]", "-map", "[a]",
@@ -539,6 +542,8 @@ def process_drive():
     pending = drive_child_folder(drive, root, "Pending")
     published = drive_child_folder(drive, root, "Published")
     music_folder = drive_child_folder(drive, root, "Music")
+    # only vocal-free versions (made by music_prep.py into Music/Instrumental)
+    music_folder = drive_child_folder(drive, music_folder, "Instrumental")
     tracks = [f for f in drive_list(drive, music_folder)
               if f["mimeType"].startswith("audio/") or f["name"].lower().endswith(AUDIO_EXT)]
     print(f"{len(tracks)} music track(s) available")
