@@ -1,0 +1,37 @@
+name: Make instrumental music
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["music_prep.py", ".github/workflows/music.yml"]
+  schedule:
+    - cron: "40 3 * * *"   # daily: converts any new track added to Drive > Music
+
+concurrency:
+  group: music
+  cancel-in-progress: false
+
+jobs:
+  music:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ffmpeg
+        timeout-minutes: 12
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+      - run: pip install -r requirements.txt
+      - name: Remove vocals from the music tracks
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+        run: python music_prep.py
