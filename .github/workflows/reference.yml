@@ -1,16 +1,24 @@
 name: Reference frames
 
+# Manual only. Copies a reference video from Drive to the temporary ref-tmp branch;
+# every push of this file deletes that branch again.
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["ref_frames.py", ".github/workflows/reference.yml"]
+    paths: [".github/workflows/reference.yml"]
 
 permissions:
   contents: write
 
 jobs:
+  cleanup:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - run: git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" --delete ref-tmp || true
   ref:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
