@@ -38,7 +38,9 @@ from pilot import (W, H, FPS, SR, FONT, clamp, ease, ease_io, back_out, lerp, he
                    blur_surface, rrect, glow, vgrad, text_center, Track, pose, draw_person, SKINS,
                    draw_earth, draw_moon, burst, pill, tag, vignette, camera, outlined_text)
 
-VOICE = os.environ.get("VOICE") or "en-US-BrianMultilingualNeural"
+# English-only voices: the "Multilingual" ones guess the language per sentence and can switch
+# to Spanish on short lines like "No explosion."
+VOICE = (os.environ.get("VOICE") or "en-US-BrianNeural").replace("MultilingualNeural", "Neural")
 VOICE_RATE = os.environ.get("VOICE_RATE") or "+8%"
 SETS = ["space", "street", "beach", "room", "forest", "lab", "desert", "underwater", "board"]
 TIMES = ["day", "sunset", "night"]
@@ -868,7 +870,8 @@ def voices(spec, work, local=False):
         p = work / f"v{i:03d}.mp3"
         for attempt in range(4):
             try:
-                asyncio.run(tts(sc["say"], VOICE, p, VOICE_RATE)); break
+                v = VOICE if attempt < 2 else VOICE.replace("Neural", "MultilingualNeural")
+                asyncio.run(tts(sc["say"], v, p, VOICE_RATE)); break
             except Exception as e:
                 print(f"voice retry {attempt + 1}: {e}")
                 if attempt == 3:
@@ -991,6 +994,7 @@ def process_drive():
     published = bot.drive_child_folder(drive, long_root, "Published")
     inst = bot.drive_child_folder(drive, bot.drive_child_folder(drive, root, "Music"), "Instrumental")
     tracks = [f for f in bot.drive_list(drive, inst) if f["name"].lower().endswith(".mp3")]
+    bot.redo_published(drive, youtube, pending, published)  # REDO.txt in a Published folder = rebuild it
     folders = sorted(bot.drive_list(drive, pending, "mimeType = 'application/vnd.google-apps.folder'"), key=lambda f: f["name"])
     for folder in folders[:1]:  # one long video per run
         files = bot.drive_list(drive, folder["id"])

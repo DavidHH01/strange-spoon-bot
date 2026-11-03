@@ -41,7 +41,9 @@ FONTS_DIR = HERE / "fonts"
 FONT_NAME = "Anton"
 
 W, H, FPS = 1080, 1920, 30
-VOICE = os.environ.get("VOICE") or "en-US-BrianMultilingualNeural"
+# English-only voices: the "Multilingual" ones guess the language per sentence and can switch
+# to Spanish on short lines like "No explosion."
+VOICE = (os.environ.get("VOICE") or "en-US-BrianNeural").replace("MultilingualNeural", "Neural")
 VOICE_RATE = os.environ.get("VOICE_RATE") or "+12%"
 VOICE_PITCH = os.environ.get("VOICE_PITCH") or "+2Hz"
 SFX_VOLUME = float(os.environ.get("SFX_VOLUME") or "0.35")
@@ -90,10 +92,10 @@ def load_short(text):
 
 
 # ------------------------------------------------------------------- voice
-async def _edge_tts(text, out_mp3):
+async def _edge_tts(text, out_mp3, voice=None):
     import edge_tts
     words = []
-    com = edge_tts.Communicate(text, VOICE, rate=VOICE_RATE, pitch=VOICE_PITCH, boundary="WordBoundary")
+    com = edge_tts.Communicate(text, voice or VOICE, rate=VOICE_RATE, pitch=VOICE_PITCH, boundary="WordBoundary")
     with open(out_mp3, "wb") as f:
         async for chunk in com.stream():
             if chunk["type"] == "audio":
@@ -118,8 +120,10 @@ def make_voice(text, out_mp3, fake=False):
     engine = (os.environ.get("VOICE_ENGINE") or "edge").lower()
     if engine != "kokoro":
         for attempt in range(3):
+            # last attempt: the Multilingual twin of the voice, in case the English-only one is unavailable
+            voice = VOICE if attempt < 2 else VOICE.replace("Neural", "MultilingualNeural")
             try:
-                words = asyncio.run(_edge_tts(text, out_mp3))
+                words = asyncio.run(_edge_tts(text, out_mp3, voice))
                 if words:
                     return words
                 raise RuntimeError("no audio returned")
@@ -518,7 +522,7 @@ def redo_published(drive, youtube, pending, published):
                 done_ = False
                 while not done_:
                     _, done_ = dl.next_chunk()
-                m = re.search(r"shorts/([\w-]{6,})", buf.getvalue().decode("utf-8", "ignore"))
+                m = re.search(r"(?:shorts/|v=)([\w-]{6,})", buf.getvalue().decode("utf-8", "ignore"))
                 if m:
                     try:
                         youtube.videos().delete(id=m.group(1)).execute()
