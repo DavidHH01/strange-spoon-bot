@@ -217,25 +217,31 @@ def draw_person(c, x, y, s, p, t, look_cfg, lit=1.0, facing=1, seed=0):
     sk = mix(skin, hexc("7d7a98"), 0.45 * dim)
     g = cairo.RadialGradient(-14, -18, 8, 0, 0, 56)
     g.add_color_stop_rgba(0, *mix(sk, (1, 1, 1, 1), 0.15)); g.add_color_stop_rgba(1, *sk)
+    hc = mix(hexc(look_cfg.get("hair_color", "2a2238")), (0, 0, 0, 1), 0.3 * dim)
+    if hair == "long":  # falls behind the head down to the jaw, both sides
+        c.set_source_rgba(*hc); rrect(c, -58, -40, 116, 98, 40); c.fill()
     c.set_source(g); c.arc(0, 0, 50, 0, 2 * math.pi); c.fill()
-    hc = hexc(look_cfg.get("hair_color", "2a2238"))
-    c.set_source_rgba(*mix(hc, (0, 0, 0, 1), 0.3 * dim))
-    if hair == "cap":
-        c.arc(0, 0, 51, math.pi * 1.06, math.pi * 1.94); c.close_path(); c.fill()
-    elif hair == "bun":
-        c.arc(0, 0, 51, math.pi * 1.0, math.pi * 2.0); c.close_path(); c.fill()
-        c.arc(-30, -48, 20, 0, 2 * math.pi); c.fill()
-    elif hair == "spiky":
-        c.move_to(-48, -12)
-        for i in range(8):
-            a = math.pi * (1.05 + i * 0.12)
-            c.line_to(math.cos(a) * 64, math.sin(a) * 64)
-            a2 = math.pi * (1.11 + i * 0.12)
-            c.line_to(math.cos(a2) * 46, math.sin(a2) * 46)
+    c.set_source_rgba(*hc)
+
+    def fringe(top=-26):
+        # top of the head down to a gently scalloped fringe well above the eyes
+        c.new_path(); c.arc(0, 0, 51, math.pi * 1.13, math.pi * 1.87)
+        x0 = math.cos(math.pi * 1.87) * 51
+        c.curve_to(x0 - 10, top + 8, 20, top + 10, 4, top + 4)
+        c.curve_to(-10, top + 10, -34, top + 8, math.cos(math.pi * 1.13) * 51, math.sin(math.pi * 1.13) * 51)
         c.close_path(); c.fill()
-    elif hair == "long":
-        c.arc(0, 0, 53, math.pi * 0.85, math.pi * 2.15); c.close_path(); c.fill()
-        rrect(c, -56, -10, 22, 70, 10); c.fill()
+    if hair in ("cap", "long"):
+        fringe()
+    elif hair == "bun":
+        fringe(-28); c.arc(0, -56, 18, 0, 2 * math.pi); c.fill()
+    elif hair == "spiky":
+        c.new_path(); c.move_to(-46, -24)
+        for i in range(7):
+            a = math.pi * (1.12 + i * 0.11)
+            c.line_to(math.cos(a) * 62, math.sin(a) * 62)
+            a2 = math.pi * (1.175 + i * 0.11)
+            c.line_to(math.cos(a2) * 47, math.sin(a2) * 47)
+        c.line_to(46, -24); c.curve_to(20, -30, -20, -30, -46, -24); c.close_path(); c.fill()
     lx, ly = p["look"]
     blink = 0.12 if ((t + seed * 0.7) % 3.4) < 0.11 else 1.0
     er = 11 * p["eyes"]
@@ -444,9 +450,25 @@ def beach_static():
     c.curve_to(1400, 600, 1700, 560, 1960, 590); c.line_to(1960, 640); c.line_to(-20, 640); c.close_path(); c.fill()
     bg = blur_surface(bg, 3)
     fg = surface(); c = cairo.Context(fg)
-    c.set_source_rgba(*hexc("6b4a3f")); c.rectangle(1240, 470, 30, 520); c.fill()
-    for i, y in enumerate(range(500, 900, 50)):
-        c.set_source_rgba(*hexc("f4ece0")); c.rectangle(1270, y, 26 if i % 2 == 0 else 16, 5); c.fill()
+    # beach umbrella and towel
+    c.set_source_rgba(*hexc("8a6a55")); c.rectangle(1306, 760, 8, 290); c.fill()
+    c.move_to(1150, 790); c.curve_to(1200, 690, 1420, 690, 1470, 790); c.close_path()
+    c.set_source_rgba(*hexc("e85a5a")); c.fill_preserve(); c.clip()
+    for i in range(0, 6, 2):
+        c.set_source_rgba(*hexc("fff3e0")); c.rectangle(1150 + i * 54, 680, 54, 120); c.fill()
+    c.reset_clip()
+    c.save(); c.translate(1250, 1040); c.scale(1, 0.35)
+    c.set_source_rgba(*hexc("4fa3d9")); rrect(c, -110, -60, 220, 120, 14); c.fill()
+    c.set_source_rgba(*hexc("ffffff", 0.8)); c.rectangle(-110, -16, 220, 14); c.rectangle(-110, 16, 220, 14); c.fill()
+    c.restore()
+    # sandcastle
+    c.set_source_rgba(*hexc("e3bb84"))
+    c.rectangle(1560, 990, 120, 50); c.fill()
+    for bx in (1560, 1600, 1640):
+        c.rectangle(bx, 978, 24, 14); c.fill()
+    c.rectangle(1600, 950, 40, 40); c.fill()
+    c.set_source_rgba(*hexc("d9534f")); c.move_to(1620, 950); c.line_to(1620, 915); c.stroke()
+    c.move_to(1620, 915); c.line_to(1645, 924); c.line_to(1620, 932); c.close_path(); c.fill()
     for i in range(40):
         x, y = rnd.uniform(0, W), rnd.uniform(1000, 1075)
         c.set_source_rgba(*hexc(rnd.choice(["d9b48c", "c99d74", "e8caa0"]), 0.9))
@@ -486,7 +508,7 @@ def draw_beach(c, t, tide, bg, fg):
         k = clamp((1 - tide) / 0.3)
         c.set_source_rgba(1, 1, 1, 0.85 * k); c.set_line_width(5); c.set_dash([22, 16])
         c.move_to(-400, 985); c.line_to(W + 400, 985); c.stroke(); c.set_dash([])
-        text_center(c, "TODAY'S HIGH TIDE", 1480, 1035, 30, (1, 1, 1, 0.95 * k))
+        text_center(c, "TODAY'S HIGH TIDE", 420, 1035, 30, (1, 1, 1, 0.95 * k))
     c.set_source_surface(fg); c.paint()
 
 
@@ -633,17 +655,22 @@ def render(tl, out_mp4):
             if outro:
                 ms = 0
             behind = math.sin(ang) < 0
+            orbit_a = 0.12 * (1 - clamp((t - tl.vanish) / 1.5)) if not outro else 0
+
+            def orbit(a0, a1):
+                if orbit_a <= 0:
+                    return
+                c.set_source_rgba(1, 1, 1, orbit_a); c.set_line_width(2); c.set_dash([6, 14])
+                c.save(); c.translate(ex, ey); c.scale(600, 160); c.new_path(); c.arc(0, 0, 1, a0, a1); c.restore(); c.stroke()
+                c.set_dash([])
+            orbit(math.pi, 2 * math.pi)           # far half: behind the planet
             if behind:
                 draw_moon(c, mx, my, 82 * (0.9 + 0.1 * math.sin(ang)), clamp(ms))
             draw_earth(c, ex, ey, er, t)
+            orbit(0, math.pi)                     # near half: in front of it
             if not behind:
                 draw_moon(c, mx, my, 82 * (0.9 + 0.1 * math.sin(ang)), clamp(ms))
             if not outro:
-                # the orbit path, drawn as a faint dotted ellipse
-                c.set_source_rgba(1, 1, 1, 0.12 * (1 - clamp((t - tl.vanish) / 1.5)))
-                c.set_line_width(2); c.set_dash([6, 14])
-                c.save(); c.translate(ex, ey); c.scale(600, 160); c.arc(0, 0, 1, 0, 2 * math.pi); c.restore(); c.stroke()
-                c.set_dash([])
                 burst(c, mx, my, clamp((t - tl.vanish) / 1.1) if t > tl.vanish else 0)
             c.restore()
             if not outro:
@@ -899,7 +926,7 @@ def main():
     fc = ";".join(parts) + f";{mixin}amix=inputs={len(clips)}:normalize=0:duration=longest[v]"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", fc, "-map", "[v]",
                     "-t", f"{total:.2f}", str(work / "voice.wav")], check=True)
-    write_wav(work / "sfx.wav", sfx * 0.6)
+    write_wav(work / "sfx.wav", sfx * 0.3)
     import bot
     drive, _ = bot.google_services()
     root = os.environ["DRIVE_FOLDER_ID"]
@@ -915,9 +942,9 @@ def main():
           f"[2:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I={-16 - gap}:TP=-8:LRA=7,aresample=48000,"
           f"afade=t=in:d=1.5,afade=t=out:st={total - 2.5:.2f}:d=2.5[mu];"
           "[mu][vo2]sidechaincompress=threshold=0.03:ratio=6:attack=30:release=400[mud];"
-          "[3:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.9[fx];"
+          "[3:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.45[fx];"
           "[vo1][mud][fx]amix=inputs=3:duration=first:normalize=0,volume=2dB,alimiter=limit=0.95[a]")
-    final = work / "pilot_moon_v2.mp4"
+    final = work / "pilot_moon_v3.mp4"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(work / "video.mp4"), "-i", str(work / "voice.wav"),
                     "-stream_loop", "-1", "-i", str(music), "-i", str(work / "sfx.wav"), "-filter_complex", af,
                     "-map", "0:v", "-map", "[a]", "-t", f"{total:.2f}", "-c:v", "copy", "-c:a", "aac",
