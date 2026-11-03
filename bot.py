@@ -449,7 +449,7 @@ def youtube_upload(youtube, video_path, short):
     desc = short["description"].strip()
     if short.get("scenes") and "twemoji" not in desc.lower():
         desc += "\n\nEmoji graphics: Twemoji (CC-BY 4.0)"
-    if "#shorts" not in desc.lower():
+    if "#shorts" not in desc.lower() and short.get("format") != "longform":
         desc += "\n\n#shorts"
     status = {"privacyStatus": "public", "selfDeclaredMadeForKids": False,
               "containsSyntheticMedia": True}
