@@ -984,6 +984,7 @@ def process_drive():
     import bot
     from googleapiclient.http import MediaFileUpload
     drive, youtube = bot.google_services()
+    _ = (drive, youtube)
     root = os.environ["DRIVE_FOLDER_ID"]
     long_root = bot.drive_child_folder(drive, root, "Long")
     pending = bot.drive_child_folder(drive, long_root, "Pending")
@@ -1010,12 +1011,28 @@ def process_drive():
             bot.drive_download(drive, pick, music)
             print(f"[{folder['name']}] rendering, music {pick['name']}")
             final, thumb, plan = build(spec, work, music)
+
+            def retry(fn, what):
+                # connections opened before a long render go stale: reconnect and retry
+                nonlocal drive, youtube
+                for attempt in range(4):
+                    try:
+                        return fn()
+                    except Exception as e:
+                        print(f"{what} failed (attempt {attempt + 1}/4): {str(e)[:150]}")
+                        if attempt == 3:
+                            raise
+                        import time
+                        time.sleep(10 * (attempt + 1))
+                        drive, youtube = bot.google_services()
+            drive, youtube = bot.google_services()
             for f, mime in ((final, "video/mp4"), (thumb, "image/jpeg")):
-                drive.files().create(body={"name": f.name, "parents": [folder["id"]]},
-                                     media_body=MediaFileUpload(str(f), mimetype=mime, resumable=True)).execute()
+                retry(lambda: drive.files().create(body={"name": f.name, "parents": [folder["id"]]},
+                                                   media_body=MediaFileUpload(str(f), mimetype=mime, resumable=True)).execute(),
+                      f"Drive upload of {f.name}")
             meta = dict(spec, format="longform")
-            vid, at = bot.youtube_upload(youtube, final, meta)
-            ok = bot.youtube_thumbnail(youtube, vid, thumb)
+            vid, at = retry(lambda: bot.youtube_upload(youtube, final, meta), "YouTube upload")
+            ok = retry(lambda: bot.youtube_thumbnail(youtube, vid, thumb), "thumbnail")
             url = f"https://youtube.com/watch?v={vid}"
             bot.drive_write_text(drive, folder["id"], "published.txt",
                                  f"{url}\nScheduled for: {at or 'now'}\nThumbnail set: {ok}\nLength: {plan.total:.0f}s\n")
@@ -1023,7 +1040,8 @@ def process_drive():
                                  supportsAllDrives=True).execute()
             print(f"[{folder['name']}] uploaded {url} (publish at {at})")
         except Exception as e:
-            traceback.print_exc()
+            traceback.print_exc(file=sys.stdout)
+            drive, youtube = bot.google_services()
             bot.drive_write_text(drive, folder["id"], "ERROR.txt",
                                  f"{dt.datetime.now().isoformat()}\n{e}\n\nFix and delete this file to retry.")
 
