@@ -881,6 +881,49 @@ def duration(path):
                                  "default=nw=1:nk=1", str(path)], capture_output=True, text=True).stdout)
 
 
+def outlined_text(c, txt, x, y, size, fill, stroke=(0.05, 0.05, 0.12, 1), sw=14, rot=0.0):
+    """Big thumbnail text: dark outline + drop shadow + fill, left-aligned at (x, y)."""
+    c.save(); c.translate(x, y); c.rotate(rot)
+    c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    c.set_font_size(size)
+    c.new_path(); c.move_to(8, 10); c.text_path(txt)
+    c.set_source_rgba(0, 0, 0, 0.45); c.fill()
+    c.new_path(); c.move_to(0, 0); c.text_path(txt)
+    c.set_line_join(cairo.LINE_JOIN_ROUND); c.set_line_width(sw); c.set_source_rgba(*stroke); c.stroke_preserve()
+    c.set_source_rgba(*fill); c.fill()
+    c.restore()
+
+
+def make_thumbnail(path):
+    """1280x720 hook thumbnail: a shocked face, the empty spot where the Moon was, 2-3 huge words."""
+    surf = surface(); c = cairo.Context(surf)
+    c.set_source_surface(space_static()); c.paint()
+    glow(c, 1260, 330, 520, hexc("6f8cff"), 0.25)
+    draw_earth(c, 430, 900, 430, 3.0)
+    # where the Moon should be: a dashed ghost outline with a big question mark
+    mx, my, mr = 1255, 300, 130
+    c.set_source_rgba(1, 1, 1, 0.9); c.set_line_width(9); c.set_dash([26, 18])
+    c.arc(mx, my, mr, 0, 2 * math.pi); c.stroke(); c.set_dash([])
+    glow(c, mx, my, mr * 1.6, (1, 1, 1), 0.18)
+    text_center(c, "?", mx, my + 62, 190, (1, 1, 1, 0.95))
+    # red arrow pointing at the empty spot
+    c.set_source_rgba(*hexc("ff3b3b")); c.set_line_width(22); c.set_line_cap(cairo.LINE_CAP_ROUND)
+    c.move_to(880, 560); c.curve_to(960, 420, 1040, 380, 1100, 360); c.stroke()
+    c.move_to(1135, 345); c.line_to(1060, 330); c.line_to(1090, 410); c.close_path(); c.fill()
+    # a big shocked character in the bottom right, looking up at it
+    p = pose(head=-12, look=(0.6, -1), brows=1, mouth="o", eyes=1.6,
+             fa=(70.0, 125.0), ba=(-70.0, -125.0), squash=-0.3)
+    draw_person(c, 1620, 1330, 2.7, p, 0.5, dict(sweater="e3a33b", skin=SKINS[0], hair="cap"), facing=-1, seed=1)
+    outlined_text(c, "THE MOON", 70, 190, 150, (1, 1, 1, 1))
+    outlined_text(c, "VANISHED?!", 70, 360, 170, hexc("ffd23f"))
+    vignette(c, 0.35)
+    surf.flush()
+    buf = np.ndarray((H, W, 4), np.uint8, surf.get_data())
+    img = Image.fromarray(buf[:, :, [2, 1, 0]].copy(), "RGB").resize((1280, 720), Image.LANCZOS)
+    img.save(path, quality=92)
+    return path
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--local", help="output folder for a silent test render")
@@ -908,6 +951,7 @@ def main():
         write_wav(work / "sfx.wav", sfx * 0.5)
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(work / "video.mp4"), "-i", str(work / "sfx.wav"),
                         "-c:v", "copy", "-c:a", "aac", "-shortest", str(work / "pilot_local.mp4")], check=True)
+        make_thumbnail(work / "thumbnail.jpg")
         print("wrote", work / "pilot_local.mp4", f"{total:.1f}s")
         return
     # crowd reactions in the pause after scene 3
@@ -953,6 +997,9 @@ def main():
     folder = bot.drive_child_folder(drive, root, "Pilots")
     drive.files().create(body={"name": final.name, "parents": [folder]},
                          media_body=MediaFileUpload(str(final), mimetype="video/mp4")).execute()
+    thumb = make_thumbnail(work / "pilot_moon_thumbnail.jpg")
+    drive.files().create(body={"name": thumb.name, "parents": [folder]},
+                         media_body=MediaFileUpload(str(thumb), mimetype="image/jpeg")).execute()
     print("uploaded", final.name, f"{total:.1f}s, music {pick['name']}")
 
 
