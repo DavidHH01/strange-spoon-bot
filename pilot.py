@@ -1,35 +1,43 @@
 #!/usr/bin/env python3
 """
-Long-form pilot: a ~25 s 16:9 scene in a flat-vector "animated explainer" look.
-Layered sets with parallax, soft lighting and glows, a camera that pushes and pans,
-a simple rigged character, data pills with counters, voice + instrumental music.
+Long-form pilot v2 (~40 s, 16:9): "What if the Moon disappeared?"
 
-    python pilot.py --local OUT_DIR      # silent render with fake timing (for checking frames)
-    python pilot.py                      # real voice, music from Drive, upload to Drive > Pilots
+Space opening -> the Moon vanishes -> people in a street look up and react -> nights get darker
+-> tides shrink at a beach -> back to a Moon-less Earth. Flat-vector sets with parallax and
+lighting, expressive rigged characters (brows, mouths, head turns, walk cycles, overshoot),
+synthesized sound effects and ambiences, crowd reactions, narration and instrumental music.
+
+    python pilot.py --local OUT_DIR      # render with fake voice timing (to check frames)
+    python pilot.py                      # real voices, music from Drive, upload to Drive > Pilots
 """
 import argparse
+import asyncio
 import math
 import os
 import random
 import subprocess
-import sys
+import wave
 from pathlib import Path
 
 import cairocffi as cairo
 import numpy as np
 from PIL import Image, ImageFilter
 
-W, H, FPS = 1920, 1080, 30
+W, H, FPS, SR = 1920, 1080, 30, 48000
 FONT = "Poppins"
 
+# (narration, pause after it in seconds)
 SCENES = [
-    "Tonight, look up at the Moon.",
-    "Now imagine it just... vanished.",
-    "At first, you'd notice one thing. The nights would get about a hundred times darker.",
-    "But by morning, the oceans would notice too.",
-    "The Moon drives most of our tides. Without it, they'd shrink to about a third.",
-    "And that's only the beginning.",
+    ("This is the Moon. It has circled our planet for four and a half billion years.", 0.5),
+    ("Now imagine that tonight, without any warning, it simply... vanished.", 1.4),
+    ("Down on Earth, people would look up, and see nothing at all.", 2.2),
+    ("The first thing they'd notice? The night. Without moonlight, it gets about a hundred times darker.", 0.6),
+    ("By morning, the oceans would notice too. The Moon drives most of our tides. Without it, they'd shrink to about a third.", 0.6),
+    ("And that's only the beginning.", 1.6),
 ]
+# crowd reactions during the pause after scene 3: (seconds after scene 3's voice ends, voice, text)
+REACTIONS = [(0.05, "en-US-AnaNeural", "Huh?"), (0.55, "en-GB-RyanNeural", "Where did it go?"),
+             (1.25, "en-US-JennyNeural", "No way!")]
 
 
 # ------------------------------------------------------------------ helpers
@@ -70,12 +78,10 @@ def surface():
 
 
 def blur_surface(surf, radius):
-    """Gaussian blur of a cairo ARGB surface (via PIL), returns a new surface."""
     buf = np.ndarray((H, W, 4), np.uint8, surf.get_data()).copy()
     img = Image.fromarray(buf, "RGBA").filter(ImageFilter.GaussianBlur(radius))
-    arr = np.ascontiguousarray(np.asarray(img))
     out = surface()
-    np.ndarray((H, W, 4), np.uint8, out.get_data())[:] = arr
+    np.ndarray((H, W, 4), np.uint8, out.get_data())[:] = np.asarray(img)
     out.mark_dirty()
     return out
 
@@ -108,177 +114,347 @@ def vgrad(ctx, x, y, w, h, stops):
     ctx.fill()
 
 
-# ---------------------------------------------------------------- the sets
-INK = hexc("1c1d2e")
+def text_center(c, txt, x, y, size, color, weight=cairo.FONT_WEIGHT_BOLD):
+    c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, weight)
+    c.set_font_size(size)
+    tw = c.text_extents(txt)[4]
+    c.set_source_rgba(*color)
+    c.move_to(x - tw / 2, y)
+    c.show_text(txt)
 
 
-def harbour_static():
-    """Pre-rendered layers of the night harbour (each drawn once)."""
-    rnd = random.Random(7)
-    # far town on a hill, softly blurred (depth of field)
-    far = surface()
-    c = cairo.Context(far)
-    c.set_source_rgba(*hexc("2a2550"))
-    c.move_to(-50, 640)
-    c.curve_to(300, 520, 650, 560, 900, 600)
-    c.curve_to(1150, 640, 1500, 540, 1980, 610)
-    c.line_to(1980, 780); c.line_to(-50, 780); c.close_path(); c.fill()
-    for i in range(34):  # little houses
-        x = rnd.uniform(-20, 1900)
-        base = 640 - 60 * math.sin(x / 1920 * math.pi) + rnd.uniform(-10, 25)
-        w, h = rnd.uniform(38, 70), rnd.uniform(40, 90)
-        c.set_source_rgba(*hexc("332d5e"))
-        c.rectangle(x, base - h, w, h + 80); c.fill()
-        c.move_to(x - 6, base - h); c.line_to(x + w / 2, base - h - w * 0.45); c.line_to(x + w + 6, base - h)
+# ------------------------------------------------------------- animation
+class Track:
+    """Keyframed values. keys: [(time, {name: value})]; numbers ease in/out between keys,
+    names listed in `spring` overshoot a little (secondary motion); strings switch at the key."""
+
+    def __init__(self, keys, spring=()):
+        self.keys = sorted(keys, key=lambda k: k[0])
+        self.spring = set(spring)
+
+    def at(self, t):
+        ks = self.keys
+        if t <= ks[0][0]:
+            return dict(ks[0][1])
+        for (t0, a), (t1, b) in zip(ks, ks[1:]):
+            if t < t1:
+                k = (t - t0) / max(1e-6, t1 - t0)
+                out = {}
+                for name in set(a) | set(b):
+                    va, vb = a.get(name, b.get(name)), b.get(name, a.get(name))
+                    if isinstance(va, str):
+                        out[name] = vb if k > 0.15 else va
+                    elif isinstance(va, tuple):
+                        e = back_out(k, 1.4) if name in self.spring else ease_io(k)
+                        out[name] = tuple(lerp(x, y, e) for x, y in zip(va, vb))
+                    else:
+                        e = back_out(k, 1.4) if name in self.spring else ease_io(k)
+                        out[name] = lerp(va, vb, e)
+                return out
+        return dict(ks[-1][1])
+
+
+BASE_POSE = dict(x=0.0, fa=(14.0, 6.0), ba=(-12.0, -6.0), head=0.0, look=(0.6, 0.0), brows=0.0,
+                 mouth="smile", eyes=1.0, squash=0.0, walk=0.0, talk=0.0)
+
+
+def pose(**kw):
+    p = dict(BASE_POSE)
+    p.update(kw)
+    return p
+
+
+# ------------------------------------------------------------- character
+SKINS = ["f4e2cf", "e8c4a4", "c99a76", "8d5f45"]
+
+
+def limb(c, x1, y1, a1, l1, a2, l2, w):
+    r1, r2 = math.radians(a1), math.radians(a1 + a2)
+    x2, y2 = x1 + math.sin(r1) * l1, y1 + math.cos(r1) * l1
+    x3, y3 = x2 + math.sin(r2) * l2, y2 + math.cos(r2) * l2
+    c.set_line_width(w)
+    c.set_line_cap(cairo.LINE_CAP_ROUND)
+    c.set_line_join(cairo.LINE_JOIN_ROUND)
+    c.move_to(x1, y1); c.line_to(x2, y2); c.line_to(x3, y3); c.stroke()
+    return x3, y3
+
+
+def draw_person(c, x, y, s, p, t, look_cfg, lit=1.0, facing=1, seed=0):
+    """look_cfg: dict(sweater, skin, hair, pants). p: pose dict (see BASE_POSE)."""
+    rnd = random.Random(seed)
+    sweater, skin, hair = hexc(look_cfg["sweater"]), hexc(look_cfg["skin"]), look_cfg.get("hair", "cap")
+    pants = hexc(look_cfg.get("pants", "2b2d45"))
+    dim = 1 - lit
+    c.save(); c.translate(x, y); c.scale(s, s)
+    # ground shadow
+    c.save(); c.scale(1, 0.2); c.set_source_rgba(0, 0, 0, 0.28 * lit + 0.1)
+    c.arc(0, 0, 50, 0, 2 * math.pi); c.fill(); c.restore()
+    c.scale(facing, 1)
+    ph = p["walk"]
+    stride = math.sin(ph) if p["walk"] else 0
+    bob = abs(math.sin(ph)) * 6 if p["walk"] else 0
+    breathe = 2.2 * math.sin(t * 2.0 + seed)
+    sq = p["squash"]
+    c.save(); c.scale(1 + 0.08 * sq, 1 - 0.08 * sq)
+    hip_y = -112 + bob
+    ink = mix(hexc("1c1d2e"), hexc("0b0b14"), dim)
+    c.set_source_rgba(*mix(pants, (0, 0, 0, 1), 0.35 * dim))
+    limb(c, -8, hip_y, -28 * stride, 58, 18 * max(0, -stride) + 4, 54, 14)
+    limb(c, 8, hip_y, 28 * stride, 58, 18 * max(0, stride) + 4, 54, 14)
+    sh_y = -206 + bob + breathe
+    arm_swing = 22 * stride if p["walk"] else 0
+    c.set_source_rgba(*ink)
+    limb(c, -13, sh_y + 16, p["ba"][0] - arm_swing, 50, p["ba"][1], 46, 12)
+    g = cairo.LinearGradient(-40, 0, 40, 0)
+    g.add_color_stop_rgba(0, *mix(sweater, (0, 0, 0, 1), 0.2 + 0.35 * dim))
+    g.add_color_stop_rgba(0.65, *mix(sweater, (0, 0, 0, 1), 0.35 * dim))
+    g.add_color_stop_rgba(1, *mix(sweater, (1, 1, 1, 1), 0.14 * lit))
+    c.set_source(g); rrect(c, -35, sh_y, 70, hip_y - sh_y + 10, 26); c.fill()
+    c.set_source_rgba(*mix(sweater, (0, 0, 0, 1), 0.28)); c.set_line_width(5)
+    c.arc(0, sh_y + 4, 16, 0.1 * math.pi, 0.9 * math.pi); c.stroke()
+    # head
+    c.save(); c.translate(3, sh_y - 54); c.rotate(math.radians(p["head"]))
+    sk = mix(skin, hexc("7d7a98"), 0.45 * dim)
+    g = cairo.RadialGradient(-14, -18, 8, 0, 0, 56)
+    g.add_color_stop_rgba(0, *mix(sk, (1, 1, 1, 1), 0.15)); g.add_color_stop_rgba(1, *sk)
+    c.set_source(g); c.arc(0, 0, 50, 0, 2 * math.pi); c.fill()
+    hc = hexc(look_cfg.get("hair_color", "2a2238"))
+    c.set_source_rgba(*mix(hc, (0, 0, 0, 1), 0.3 * dim))
+    if hair == "cap":
+        c.arc(0, 0, 51, math.pi * 1.06, math.pi * 1.94); c.close_path(); c.fill()
+    elif hair == "bun":
+        c.arc(0, 0, 51, math.pi * 1.0, math.pi * 2.0); c.close_path(); c.fill()
+        c.arc(-30, -48, 20, 0, 2 * math.pi); c.fill()
+    elif hair == "spiky":
+        c.move_to(-48, -12)
+        for i in range(8):
+            a = math.pi * (1.05 + i * 0.12)
+            c.line_to(math.cos(a) * 64, math.sin(a) * 64)
+            a2 = math.pi * (1.11 + i * 0.12)
+            c.line_to(math.cos(a2) * 46, math.sin(a2) * 46)
         c.close_path(); c.fill()
-        for k in range(rnd.randint(1, 3)):
-            if rnd.random() < 0.7:
-                wx, wy = x + rnd.uniform(6, w - 18), base - h + rnd.uniform(10, h - 14)
-                c.set_source_rgba(*hexc("ffd27a", 0.95)); c.rectangle(wx, wy, 11, 13); c.fill()
-                glow(c, wx + 5, wy + 6, 26, hexc("ffc861"), 0.35)
-    far = blur_surface(far, 2.2)
+    elif hair == "long":
+        c.arc(0, 0, 53, math.pi * 0.85, math.pi * 2.15); c.close_path(); c.fill()
+        rrect(c, -56, -10, 22, 70, 10); c.fill()
+    lx, ly = p["look"]
+    blink = 0.12 if ((t + seed * 0.7) % 3.4) < 0.11 else 1.0
+    er = 11 * p["eyes"]
+    for ex in (-14, 18):
+        c.save(); c.translate(ex + lx * 4, -2 + ly * 4); c.scale(1, blink)
+        c.set_source_rgba(1, 1, 1, 1); c.arc(0, 0, er, 0, 2 * math.pi); c.fill()
+        c.set_source_rgba(*hexc("1c1d2e")); c.arc(lx * er * 0.42, ly * er * 0.42, er * 0.52, 0, 2 * math.pi); c.fill()
+        c.set_source_rgba(1, 1, 1, 0.9); c.arc(lx * er * 0.42 - 2, ly * er * 0.42 - 3, er * 0.14, 0, 2 * math.pi); c.fill()
+        c.restore()
+    # brows: -1 frown, +1 raised
+    b = p["brows"]
+    c.set_source_rgba(*hexc("2a2238")); c.set_line_width(4.5); c.set_line_cap(cairo.LINE_CAP_ROUND)
+    for ex, sgn in ((-14, -1), (18, 1)):
+        yb = -2 + ly * 4 - er - 9 - 7 * b
+        c.move_to(ex + lx * 4 - 9, yb + sgn * 3 * min(0, b) * -1 + (2 if b < 0 and sgn < 0 else 0))
+        c.line_to(ex + lx * 4 + 9, yb - sgn * 3 * min(0, b) * -1)
+        c.stroke()
+    c.set_source_rgba(*hexc("e89a8f", 0.45))
+    for ex in (-28, 31):
+        c.arc(ex, 18, 7, 0, 2 * math.pi); c.fill()
+    m = p["mouth"]
+    mx, my = 3 + lx * 3, 23
+    talk = p["talk"]
+    if talk > 0.01:  # chatting: mouth opens and closes
+        o = abs(math.sin(t * 13 + seed)) * talk
+        c.set_source_rgba(*hexc("6b3b3b")); c.save(); c.translate(mx, my); c.scale(1, 0.25 + o)
+        c.arc(0, 0, 8, 0, 2 * math.pi); c.restore(); c.fill()
+    elif m == "o":
+        c.set_source_rgba(*hexc("6b3b3b")); c.save(); c.translate(mx, my + 3); c.scale(0.8, 1.1)
+        c.arc(0, 0, 9, 0, 2 * math.pi); c.restore(); c.fill()
+    elif m == "open":
+        c.set_source_rgba(*hexc("6b3b3b")); c.move_to(mx - 13, my - 2)
+        c.curve_to(mx - 10, my + 18, mx + 10, my + 18, mx + 13, my - 2); c.close_path(); c.fill()
+    elif m == "frown":
+        c.set_source_rgba(*hexc("6b3b3b")); c.set_line_width(4)
+        c.arc(mx, my + 12, 9, 1.2 * math.pi, 1.8 * math.pi); c.stroke()
+    elif m == "flat":
+        c.set_source_rgba(*hexc("6b3b3b")); c.set_line_width(4)
+        c.move_to(mx - 8, my + 2); c.line_to(mx + 8, my + 2); c.stroke()
+    else:
+        c.set_source_rgba(*hexc("6b3b3b")); c.set_line_width(4)
+        c.arc(mx, my - 4, 10, 0.15 * math.pi, 0.85 * math.pi); c.stroke()
+    c.restore()  # head
+    c.set_source_rgba(*ink)  # front arm drawn last, so raised hands show in front of the head
+    hx, hy = limb(c, 15, sh_y + 16, p["fa"][0] + arm_swing, 50, p["fa"][1], 46, 12)
+    c.set_source_rgba(*mix(skin, (0, 0, 0, 1), 0.4 * dim)); c.arc(hx, hy, 8, 0, 2 * math.pi); c.fill()
+    c.restore()  # squash
+    c.restore()
 
-    # lighthouse on the right headland (sharp, mid distance)
-    mid = surface()
-    c = cairo.Context(mid)
-    c.set_source_rgba(*hexc("231f45"))
-    c.move_to(1380, 720); c.curve_to(1480, 610, 1700, 600, 1980, 640); c.line_to(1980, 730); c.close_path(); c.fill()
-    c.set_source_rgba(*hexc("e9e4f2")); c.move_to(1640, 470); c.line_to(1676, 470); c.line_to(1690, 625)
-    c.line_to(1626, 625); c.close_path(); c.fill()
-    c.set_source_rgba(*hexc("d8566b"))
-    for yy in (500, 555):
-        c.move_to(1636, yy); c.line_to(1680, yy); c.line_to(1683, yy + 22); c.line_to(1633, yy + 22); c.close_path(); c.fill()
-    c.set_source_rgba(*hexc("2d2a4a")); rrect(c, 1630, 440, 56, 32, 6); c.fill()
-    c.set_source_rgba(*hexc("ffe9a8")); rrect(c, 1638, 446, 40, 20, 4); c.fill()
 
-    # pier, lamp and railing (foreground, sharp)
-    fg = surface()
-    c = cairo.Context(fg)
-    wood, wood_d = hexc("6b4a3f"), hexc("4a3230")
-    for px in range(60, 1140, 120):  # posts in the water
-        c.set_source_rgba(*wood_d); c.rectangle(px, 820, 26, 260); c.fill()
-    c.set_source_rgba(*wood); c.rectangle(-40, 800, 1180, 36); c.fill()
-    c.set_source_rgba(*hexc("7d5848")); c.rectangle(-40, 800, 1180, 8); c.fill()
-    for px in range(0, 1140, 70):
-        c.set_source_rgba(*hexc("5a3d36")); c.rectangle(px, 806, 3, 30); c.fill()
-    c.set_source_rgba(*wood_d)  # railing
-    for px in range(40, 1120, 160):
-        c.rectangle(px, 700, 12, 102); c.fill()
-    c.rectangle(-40, 700, 1172, 12); c.fill()
-    c.rectangle(-40, 748, 1172, 8); c.fill()
-    # lamp post
-    c.set_source_rgba(*hexc("2b2b3d")); c.rectangle(1050, 520, 14, 282); c.fill()
-    c.move_to(1057, 520); c.curve_to(1057, 480, 1100, 470, 1110, 500); c.set_line_width(10)
-    c.set_line_cap(cairo.LINE_CAP_ROUND); c.stroke()
-    c.set_source_rgba(*hexc("2b2b3d")); rrect(c, 1090, 498, 40, 22, 6); c.fill()
-    c.set_source_rgba(*hexc("ffe2a0")); rrect(c, 1096, 516, 28, 12, 4); c.fill()
-    # a coiled rope and a crate for some life
-    c.set_source_rgba(*hexc("8c6b4f")); rrect(c, 140, 740, 110, 62, 8); c.fill()
-    c.set_source_rgba(*hexc("6d5240")); c.rectangle(140, 768, 110, 6); c.fill()
-    c.set_source_rgba(*hexc("c9a46a")); c.set_line_width(7)
-    for r in (26, 18, 10):
-        c.arc(330, 786, r, math.pi, 2 * math.pi); c.stroke()
+# ---------------------------------------------------------------- SPACE
+def space_static():
+    rnd = random.Random(21)
+    s = surface(); c = cairo.Context(s)
+    vgrad(c, 0, 0, W, H, [(0, hexc("050714")), (1, hexc("0b0f26"))])
+    glow(c, -200, 380, 1100, hexc("ffcf8a"), 0.16)        # the Sun, off screen left
+    glow(c, 1500, 900, 700, hexc("5b3fa3"), 0.12)         # faint nebula
+    glow(c, 300, 950, 500, hexc("2f6fb0"), 0.08)
+    for i in range(500):
+        x, y, r = rnd.uniform(0, W), rnd.uniform(0, H), rnd.choice([0.7, 0.9, 1.1, 1.5, 2.0])
+        c.set_source_rgba(1, 1, rnd.uniform(0.85, 1), rnd.uniform(0.3, 0.9))
+        c.arc(x, y, r, 0, 2 * math.pi); c.fill()
+    return s
+
+
+CONTINENTS = []
+_r = random.Random(4)
+for _ in range(7):
+    cx, cy = _r.uniform(0, 2 * math.pi), _r.uniform(-0.7, 0.7)
+    pts = [(cx + math.cos(a) * _r.uniform(0.25, 0.55), cy + math.sin(a) * _r.uniform(0.18, 0.4))
+           for a in np.linspace(0, 2 * math.pi, 9, endpoint=False)]
+    CONTINENTS.append(pts)
+
+
+def draw_earth(c, x, y, r, t):
+    c.save()
+    glow(c, x, y, r * 1.35, hexc("6fb7ff"), 0.35)       # atmosphere
+    c.arc(x, y, r, 0, 2 * math.pi); c.clip()
+    g = cairo.RadialGradient(x - r * 0.4, y - r * 0.3, r * 0.1, x, y, r)
+    g.add_color_stop_rgba(0, *hexc("4fa3e0")); g.add_color_stop_rgba(1, *hexc("1d4f95"))
+    c.set_source(g); c.paint()
+    rot = t * 0.05
+    c.set_source_rgba(*hexc("5fae6a"))
+    for pts in CONTINENTS:  # longitude wraps around; project onto the disc
+        proj = []
+        for lon, lat in pts:
+            L = (lon + rot) % (2 * math.pi) - math.pi
+            if abs(L) > math.pi / 2:
+                proj = []
+                break
+            proj.append((x + r * math.sin(L) * math.cos(lat), y + r * math.sin(lat)))
+        if proj:
+            c.move_to(*proj[0])
+            for i in range(len(proj)):
+                p1, p2 = proj[i], proj[(i + 1) % len(proj)]
+                c.curve_to(p1[0], p1[1], (p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2, p2[0], p2[1])
+            c.close_path(); c.fill()
+    c.set_source_rgba(1, 1, 1, 0.5)  # clouds
+    rr = random.Random(8)
+    for i in range(14):
+        L = (rr.uniform(0, 2 * math.pi) + t * 0.07) % (2 * math.pi) - math.pi
+        if abs(L) < 1.4:
+            lat = rr.uniform(-0.9, 0.9)
+            cx, cy = x + r * math.sin(L) * math.cos(lat), y + r * math.sin(lat)
+            c.save(); c.translate(cx, cy); c.scale(1.6 * math.cos(L) + 0.3, 0.45)
+            c.arc(0, 0, rr.uniform(14, 30), 0, 2 * math.pi); c.restore(); c.fill()
+    g = cairo.LinearGradient(x - r * 0.2, 0, x + r, 0)  # night side
+    g.add_color_stop_rgba(0, 0, 0, 0.05, 0); g.add_color_stop_rgba(1, 0, 0, 0.05, 0.78)
+    c.set_source(g); c.paint()
+    c.restore()
+
+
+def draw_moon(c, x, y, r, s=1.0, lit_dir=-1):
+    if s <= 0.01:
+        return
+    c.save(); c.translate(x, y); c.scale(s, s)
+    glow(c, 0, 0, r * 2.2, hexc("e8ecff"), 0.22)
+    g = cairo.RadialGradient(lit_dir * r * 0.4, -r * 0.3, r * 0.1, 0, 0, r)
+    g.add_color_stop_rgba(0, *hexc("fbfaf3")); g.add_color_stop_rgba(1, *hexc("a9abbd"))
+    c.set_source(g); c.arc(0, 0, r, 0, 2 * math.pi); c.fill()
+    c.set_source_rgba(*hexc("9da0b4", 0.75))
+    for cx, cy, cr in ((-0.3, -0.2, 0.2), (0.25, 0.3, 0.13), (0.35, -0.35, 0.1), (-0.1, 0.42, 0.09), (0.05, -0.05, 0.07)):
+        c.arc(cx * r, cy * r, cr * r, 0, 2 * math.pi); c.fill()
+    g = cairo.LinearGradient(-r, 0, r, 0)
+    g.add_color_stop_rgba(0, 0, 0, 0.05, 0); g.add_color_stop_rgba(1, 0, 0, 0.05, 0.55)
+    c.set_source(g); c.arc(0, 0, r, 0, 2 * math.pi); c.fill()
+    c.restore()
+
+
+def burst(c, x, y, k, color=(1, 0.97, 0.85)):
+    """Vanishing flash: ring, sparks, light flash. k = 0..1."""
+    if not 0 < k < 1:
+        return
+    glow(c, x, y, 260 * (1 - k) + 40, (1, 1, 1), 0.9 * (1 - k) ** 2)
+    c.set_source_rgba(1, 1, 1, 0.85 * (1 - k)); c.set_line_width(7 * (1 - k) + 1)
+    c.arc(x, y, 40 + 320 * ease(k), 0, 2 * math.pi); c.stroke()
+    rnd = random.Random(11)
+    for i in range(28):
+        a = i / 28 * 2 * math.pi + rnd.uniform(-0.15, 0.15)
+        d = 30 + 420 * ease(k) * rnd.uniform(0.5, 1.0)
+        c.set_source_rgba(*color, 0.95 * (1 - k))
+        c.arc(x + math.cos(a) * d, y + math.sin(a) * d, 6 * (1 - k) + 1.5, 0, 2 * math.pi); c.fill()
+
+
+# --------------------------------------------------------------- STREET
+def street_static():
+    rnd = random.Random(31)
+    far = surface(); c = cairo.Context(far)
+    for i in range(22):  # far skyline
+        x, w, h = i * 95 - 40 + rnd.uniform(-20, 20), rnd.uniform(70, 130), rnd.uniform(180, 380)
+        c.set_source_rgba(*hexc("2b2752")); c.rectangle(x, 640 - h, w, h + 400); c.fill()
+        for k in range(int(h / 40)):
+            if rnd.random() < 0.35:
+                c.set_source_rgba(*hexc("ffd27a", 0.8)); c.rectangle(x + rnd.uniform(8, w - 20), 640 - h + 20 + k * 38, 9, 12); c.fill()
+    far = blur_surface(far, 2.5)
+    mid = surface(); c = cairo.Context(mid)
+    xs = 0
+    cols = ["7a4e66", "5d6a8f", "a0644e", "4f7a72", "8a6a8f", "6b5a7e", "9a7a52"]
+    while xs < W + 100:
+        w, h = rnd.uniform(240, 340), rnd.uniform(420, 600)
+        col = hexc(rnd.choice(cols))
+        c.set_source_rgba(*col); c.rectangle(xs, 760 - h, w, h + 200); c.fill()
+        c.set_source_rgba(*mix(col, (0, 0, 0, 1), 0.25)); c.rectangle(xs, 760 - h, w, 16); c.fill()
+        c.rectangle(xs + w - 8, 760 - h, 8, h + 200); c.fill()
+        for row in range(int((h - 150) / 110)):
+            for colx in range(int((w - 40) / 80)):
+                wx, wy = xs + 30 + colx * 80, 760 - h + 50 + row * 110
+                on = rnd.random() < 0.55
+                c.set_source_rgba(*(hexc("ffd98a") if on else hexc("1f1d3a")))
+                rrect(c, wx, wy, 44, 60, 4); c.fill()
+                c.set_source_rgba(*mix(col, (0, 0, 0, 1), 0.35)); c.rectangle(wx - 4, wy + 60, 52, 7); c.fill()
+                if on:
+                    glow(c, wx + 22, wy + 30, 70, hexc("ffc861"), 0.18)
+        if rnd.random() < 0.7:  # door
+            c.set_source_rgba(*mix(col, (0, 0, 0, 1), 0.5)); rrect(c, xs + w / 2 - 34, 640, 68, 120, 6); c.fill()
+        xs += w
+    fg = surface(); c = cairo.Context(fg)
+    vgrad(c, -400, 756, W + 800, 34, [(0, hexc("8d8aa0")), (1, hexc("6f6c86"))])     # pavement
+    vgrad(c, -400, 790, W + 800, 600, [(0, hexc("4b4866")), (1, hexc("2f2d45"))])  # road
+    for x in range(-100, W + 200, 260):
+        c.set_source_rgba(*hexc("d9d4c4", 0.75)); rrect(c, x, 930, 140, 14, 7); c.fill()
+    for lx in (330, 1550):  # street lamps
+        c.set_source_rgba(*hexc("262638")); c.rectangle(lx - 7, 430, 14, 340); c.fill()
+        c.arc(lx, 430, 30, math.pi, 2 * math.pi); c.fill()
+        c.set_source_rgba(*hexc("ffe6ad")); c.arc(lx, 432, 18, 0, math.pi); c.fill()
     return far, mid, fg
 
 
-def draw_harbour_sky(c, t, dark, moon_s, moon_flash):
-    vgrad(c, -400, -300, W + 800, 1060, [(0, mix(hexc("141a3c"), hexc("05060f"), dark)),
-                            (0.6, mix(hexc("3a2f6b"), hexc("0c0c24"), dark)),
-                            (1, mix(hexc("b9637a"), hexc("2a1b3a"), dark))])
+def draw_street_sky(c, t, dark):
+    vgrad(c, -600, -600, W + 1200, 2400, [(0, mix(hexc("1a1f48"), hexc("04050d"), dark)),
+                                          (1, mix(hexc("5a3f7a"), hexc("120d24"), dark))])
     rnd = random.Random(3)
-    for i in range(240):
-        x, y = rnd.uniform(0, W), rnd.uniform(0, 600)
-        r = rnd.uniform(0.8, 2.2)
+    for i in range(220):
+        x, y = rnd.uniform(-200, W + 200), rnd.uniform(-200, 560)
         tw = 0.55 + 0.45 * math.sin(t * rnd.uniform(1, 3) + i)
-        a = (0.25 + 0.55 * dark) * tw * (1 - y / 760)
-        c.set_source_rgba(1, 0.97, 0.9, a)
-        c.arc(x, y, r * (1 + 0.5 * dark), 0, 2 * math.pi); c.fill()
-    mx, my, mr = 1380, 230, 70
-    if moon_s > 0.01:
-        glow(c, mx, my, 420 * moon_s, hexc("cfd8ff"), 0.33)
-        glow(c, mx, my, 170 * moon_s, hexc("eef1ff"), 0.5)
-        c.save(); c.translate(mx, my); c.scale(moon_s, moon_s)
-        g = cairo.RadialGradient(-20, -20, 10, 0, 0, mr)
-        g.add_color_stop_rgba(0, *hexc("fffdf2")); g.add_color_stop_rgba(1, *hexc("d9dbe8"))
-        c.set_source(g); c.arc(0, 0, mr, 0, 2 * math.pi); c.fill()
-        c.set_source_rgba(*hexc("c3c6d8", 0.8))
-        for cx, cy, cr in ((-22, -12, 13), (18, 20, 9), (24, -26, 7), (-8, 30, 6)):
-            c.arc(cx, cy, cr, 0, 2 * math.pi); c.fill()
-        c.restore()
-    for i, (cx0, cy, sc) in enumerate(((200, 150, 1.0), (900, 90, 0.7), (1650, 330, 0.85), (-300, 380, 1.2))):
-        cx = (cx0 + t * (14 + 6 * i)) % (W + 700) - 350
-        a = (0.16 + 0.1 * (i % 2)) * (1 - 0.6 * dark)
-        c.set_source_rgba(*mix(hexc("6f63a8"), hexc("2a2550"), dark)[:3], a)
-        for dx, dy, r in ((0, 0, 60), (55, -18, 48), (110, 2, 56), (-50, 8, 40), (160, 12, 38)):
-            c.arc(cx + dx * sc, cy + dy * sc, r * sc, 0, 2 * math.pi); c.fill()
-    if moon_flash > 0:  # the moment it vanishes: a ring and sparks
-        k = moon_flash
-        c.set_source_rgba(1, 1, 1, 0.8 * (1 - k)); c.set_line_width(6 * (1 - k) + 1)
-        c.arc(mx, my, 60 + 220 * k, 0, 2 * math.pi); c.stroke()
-        rnd = random.Random(11)
-        for i in range(16):
-            a = i / 16 * 2 * math.pi + rnd.uniform(-0.2, 0.2)
-            d = 40 + 260 * k * rnd.uniform(0.6, 1.0)
-            c.set_source_rgba(1, 0.97, 0.85, 0.9 * (1 - k))
-            c.arc(mx + math.cos(a) * d, my + math.sin(a) * d, 5 * (1 - k) + 1, 0, 2 * math.pi); c.fill()
+        c.set_source_rgba(1, 0.97, 0.9, (0.25 + 0.6 * dark) * tw)
+        c.arc(x, y, rnd.uniform(0.8, 2.0) * (1 + 0.5 * dark), 0, 2 * math.pi); c.fill()
 
 
-def draw_sea(c, t, dark, moon_s):
-    vgrad(c, -400, 668, W + 800, 520, [(0, mix(hexc("3a3470"), hexc("0b0d24"), dark)),
-                              (1, mix(hexc("141738"), hexc("05060f"), dark))])
-    c.set_source_rgba(1, 1, 1, 0.06)
-    for i in range(14):  # gentle wave lines
-        y = 720 + i * 26
-        c.set_line_width(2)
-        c.move_to(-400, y)
-        for x in range(-400, W + 440, 40):
-            c.line_to(x, y + 3 * math.sin(x / 90 + t * 1.3 + i))
-        c.stroke()
-    # a small moored boat, gently rocking
-    bx, by = 1250, 770 + 5 * math.sin(t * 1.6)
-    c.save(); c.translate(bx, by); c.rotate(0.05 * math.sin(t * 1.3))
-    c.set_source_rgba(*mix(hexc("c9544f"), hexc("3a1c2a"), dark))
-    c.move_to(-90, -10); c.line_to(90, -10); c.line_to(64, 26); c.line_to(-64, 26); c.close_path(); c.fill()
-    c.set_source_rgba(*mix(hexc("f1e6d6"), hexc("4a4660"), dark)); c.rectangle(-90, -16, 180, 8); c.fill()
-    c.set_source_rgba(*mix(hexc("8a6a55"), hexc("2a2030"), dark)); c.rectangle(-4, -120, 7, 106); c.fill()
-    c.set_source_rgba(*mix(hexc("f4efe6"), hexc("50506a"), dark))
-    c.move_to(6, -116); c.line_to(70, -26); c.line_to(6, -26); c.close_path(); c.fill()
-    c.restore()
-    if moon_s > 0.02:  # moon path on the water
-        rnd = random.Random(5)
-        for i in range(26):
-            y = 705 + i * 14
-            w = (30 + i * 9) * (0.6 + 0.4 * math.sin(t * 2 + i)) * moon_s
-            x = 1380 + 18 * math.sin(t * 1.5 + i * 0.7) + rnd.uniform(-10, 10)
-            c.set_source_rgba(0.93, 0.94, 1, 0.55 * moon_s * (1 - i / 30))
-            rrect(c, x - w / 2, y, w, 4, 2); c.fill()
-
-
+# ---------------------------------------------------------------- BEACH
 def beach_static():
     rnd = random.Random(9)
-    bg = surface()
-    c = cairo.Context(bg)
-    # dunes / headland far away, blurred
+    bg = surface(); c = cairo.Context(bg)
     c.set_source_rgba(*hexc("e7a98a"))
     c.move_to(-20, 600); c.curve_to(400, 540, 800, 580, 1100, 590)
     c.curve_to(1400, 600, 1700, 560, 1960, 590); c.line_to(1960, 640); c.line_to(-20, 640); c.close_path(); c.fill()
     bg = blur_surface(bg, 3)
-    fg = surface()
-    c = cairo.Context(fg)
-    # the tide post with level marks
+    fg = surface(); c = cairo.Context(fg)
     c.set_source_rgba(*hexc("6b4a3f")); c.rectangle(1240, 470, 30, 520); c.fill()
     for i, y in enumerate(range(500, 900, 50)):
         c.set_source_rgba(*hexc("f4ece0")); c.rectangle(1270, y, 26 if i % 2 == 0 else 16, 5); c.fill()
-    # pebbles and a little crab-free shoreline detail
     for i in range(40):
-        x, y = rnd.uniform(0, W), rnd.uniform(930, 1070)
+        x, y = rnd.uniform(0, W), rnd.uniform(1000, 1075)
         c.set_source_rgba(*hexc(rnd.choice(["d9b48c", "c99d74", "e8caa0"]), 0.9))
         c.save(); c.translate(x, y); c.scale(1, 0.6); c.arc(0, 0, rnd.uniform(4, 10), 0, 2 * math.pi); c.restore(); c.fill()
     return bg, fg
 
 
 def draw_beach(c, t, tide, bg, fg):
-    """tide: 1 = today's high tide, 0 = the tiny tide without a Moon."""
     vgrad(c, -400, -300, W + 800, 940, [(0, hexc("7fb2d9")), (0.55, hexc("f2c9a6")), (1, hexc("ffd9a0"))])
     sun_y = 500 - 40 * ease(t / 8)
     glow(c, 1500, sun_y, 620, hexc("ffd9a0"), 0.7)
@@ -291,11 +467,8 @@ def draw_beach(c, t, tide, bg, fg):
         f = 14 * math.sin(t * 7 + i)
         c.move_to(x - 26, y - f); c.curve_to(x - 14, y - 12, x - 4, y - 6, x, y)
         c.curve_to(x + 4, y - 6, x + 14, y - 12, x + 26, y - f); c.stroke()
-    # sand
     vgrad(c, -400, 640, W + 800, 700, [(0, hexc("f0cf9e")), (1, hexc("dcae7c"))])
-    # sea: its edge reaches further up the beach when the tide is high
     edge = lerp(712, 975, tide)
-    c.set_source_rgba(*hexc("4f9fc9"))
     sea = cairo.LinearGradient(0, 600, 0, edge)
     sea.add_color_stop_rgba(0, *hexc("2f6f9e")); sea.add_color_stop_rgba(1, *hexc("5fb3d6"))
     c.set_source(sea)
@@ -303,103 +476,22 @@ def draw_beach(c, t, tide, bg, fg):
     for x in range(W + 400, -440, -40):
         c.line_to(x, edge + 8 * math.sin(x / 70 + t * 2))
     c.close_path(); c.fill()
-    vgrad(c, 0, 600, W, 50, [(0, hexc("2f7fb1", 0.0)), (1, hexc("2f7fb1", 0.25))])
-    c.set_source_rgba(1, 1, 1, 0.7); c.set_line_width(5)  # foam line
+    c.set_source_rgba(1, 1, 1, 0.7); c.set_line_width(5)
     c.move_to(-400, edge)
     for x in range(-400, W + 440, 40):
         c.line_to(x, edge + 8 * math.sin(x / 70 + t * 2))
     c.stroke()
-    c.set_source_rgba(*hexc("b98d62", 0.35))  # wet sand band left behind
-    c.rectangle(-400, edge + 10, W + 800, 18); c.fill()
-    if tide < 0.995:  # where today's high tide reaches, for comparison
+    c.set_source_rgba(*hexc("b98d62", 0.35)); c.rectangle(-400, edge + 10, W + 800, 18); c.fill()
+    if tide < 0.995:
         k = clamp((1 - tide) / 0.3)
         c.set_source_rgba(1, 1, 1, 0.85 * k); c.set_line_width(5); c.set_dash([22, 16])
         c.move_to(-400, 985); c.line_to(W + 400, 985); c.stroke(); c.set_dash([])
-        c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD); c.set_font_size(30)
-        c.set_source_rgba(1, 1, 1, 0.95 * k); c.move_to(1330, 1035); c.show_text("TODAY'S HIGH TIDE")
+        text_center(c, "TODAY'S HIGH TIDE", 1480, 1035, 30, (1, 1, 1, 0.95 * k))
     c.set_source_surface(fg); c.paint()
-
-
-# ------------------------------------------------------------- character
-def limb(c, x1, y1, a1, l1, a2, l2, w):
-    """Two-segment limb; angles in degrees, 0 = straight down, positive = forward."""
-    r1, r2 = math.radians(a1), math.radians(a2)
-    x2, y2 = x1 + math.sin(r1) * l1, y1 + math.cos(r1) * l1
-    x3, y3 = x2 + math.sin(r2) * l2, y2 + math.cos(r2) * l2
-    c.set_line_width(w); c.set_line_cap(cairo.LINE_CAP_ROUND); c.set_line_join(cairo.LINE_JOIN_ROUND)
-    c.move_to(x1, y1); c.line_to(x2, y2); c.line_to(x3, y3); c.stroke()
-
-
-POSES = {
-    "look_up": dict(fa=(18, 10), ba=(-16, -8), head=-14, look=(0.15, -1), eyes=1.0),
-    "shock": dict(fa=(150, 170), ba=(-150, -170), head=-6, look=(0.2, -0.8), eyes=1.45),
-    "point_up": dict(fa=(150, 160), ba=(-14, -6), head=-10, look=(0.4, -0.9), eyes=1.05),
-    "shrug": dict(fa=(55, 140), ba=(-55, -140), head=4, look=(0.6, 0.0), eyes=1.0),
-}
-
-
-def pose_mix(a, b, k):
-    out = {}
-    for key in a:
-        va, vb = a[key], b[key]
-        out[key] = tuple(lerp(x, y, k) for x, y in zip(va, vb)) if isinstance(va, tuple) else lerp(va, vb, k)
-    return out
-
-
-def draw_person(c, x, y, s, pose, t, sweater="e3a33b", lit=1.0):
-    """Feet at (x, y). A rounded flat character: cream head, big eyes, coloured sweater."""
-    c.save(); c.translate(x, y); c.scale(s, s)
-    breathe = 2.5 * math.sin(t * 2.2)
-    # ground shadow
-    c.save(); c.scale(1, 0.22); c.set_source_rgba(0, 0, 0, 0.25); c.arc(0, 0, 48, 0, 2 * math.pi); c.fill(); c.restore()
-    ink = mix(hexc("1c1d2e"), hexc("0b0b14"), 1 - lit)
-    c.set_source_rgba(*ink)
-    limb(c, -9, -110, 4, 58, 2, 54, 13)       # back leg
-    limb(c, 9, -110, -4, 58, -2, 54, 13)      # front leg
-    hip_y, sh_y = -112, -205 + breathe
-    limb(c, -14, sh_y + 14, pose["ba"][0], 50, pose["ba"][1], 46, 11)  # back arm
-    # torso
-    body = hexc(sweater)
-    g = cairo.LinearGradient(-40, 0, 40, 0)
-    g.add_color_stop_rgba(0, *mix(body, (0, 0, 0, 1), 0.18 + 0.3 * (1 - lit)))
-    g.add_color_stop_rgba(0.6, *mix(body, (0, 0, 0, 1), 0.3 * (1 - lit)))
-    g.add_color_stop_rgba(1, *mix(body, (1, 1, 1, 1), 0.12 * lit))
-    c.set_source(g); rrect(c, -34, sh_y, 68, hip_y - sh_y + 8, 24); c.fill()
-    c.set_source_rgba(*mix(body, (0, 0, 0, 1), 0.25)); c.set_line_width(5)
-    c.arc(0, sh_y + 4, 16, 0.1 * math.pi, 0.9 * math.pi); c.stroke()
-    c.set_source_rgba(*ink)
-    limb(c, 14, sh_y + 14, pose["fa"][0], 50, pose["fa"][1], 46, 11)    # front arm
-    # head
-    c.save(); c.translate(0, sh_y - 52); c.rotate(math.radians(pose["head"]))
-    skin = mix(hexc("f4e4d4"), hexc("8d8aa8"), 0.45 * (1 - lit))
-    g = cairo.RadialGradient(-14, -18, 8, 0, 0, 56)
-    g.add_color_stop_rgba(0, *mix(skin, (1, 1, 1, 1), 0.15)); g.add_color_stop_rgba(1, *skin)
-    c.set_source(g); c.arc(0, 0, 50, 0, 2 * math.pi); c.fill()
-    c.set_source_rgba(*hexc("2a2238"))  # hair cap
-    c.arc(0, 0, 51, math.pi * 1.08, math.pi * 1.92); c.close_path(); c.fill()
-    lx, ly = pose["look"]
-    blink = 0.12 if (t % 3.7) < 0.12 else 1.0
-    for ex in (-15, 17):
-        er = 11 * pose["eyes"]
-        c.save(); c.translate(ex + lx * 3, -2 + ly * 3); c.scale(1, blink)
-        c.set_source_rgba(1, 1, 1, 1); c.arc(0, 0, er, 0, 2 * math.pi); c.fill()
-        c.set_source_rgba(*hexc("1c1d2e")); c.arc(lx * er * 0.45, ly * er * 0.45, er * 0.5, 0, 2 * math.pi); c.fill()
-        c.restore()
-    c.set_source_rgba(*hexc("e89a8f", 0.5))
-    for ex in (-28, 30):
-        c.arc(ex, 18, 7, 0, 2 * math.pi); c.fill()
-    c.set_source_rgba(*hexc("6b3b3b")); c.set_line_width(3.5)
-    if pose["eyes"] > 1.2:
-        c.arc(2, 26, 7, 0, 2 * math.pi); c.fill()          # "oh!" mouth
-    else:
-        c.arc(2, 20, 9, 0.15 * math.pi, 0.85 * math.pi); c.stroke()
-    c.restore()
-    c.restore()
 
 
 # ----------------------------------------------------------------- overlays
 def pill(c, x, y, title, value, k):
-    """Data pill like a small card: title above, big value below; k = 0..1 entrance."""
     if k <= 0:
         return
     s = back_out(k)
@@ -411,21 +503,21 @@ def pill(c, x, y, title, value, k):
     c.set_source_rgba(0, 0, 0, 0.25); rrect(c, -w / 2 + 4, 8, w, 150, 22); c.fill()
     c.set_source_rgba(*hexc("1d2350", 0.95)); rrect(c, -w / 2, 0, w, 150, 22); c.fill()
     c.set_source_rgba(*hexc("ffd166")); c.set_line_width(3); rrect(c, -w / 2, 0, w, 150, 22); c.stroke()
-    c.set_source_rgba(*hexc("ffd166")); c.set_font_size(26)
-    c.move_to(-tw / 2, 46); c.show_text(title)
-    c.set_source_rgba(1, 1, 1, 1); c.set_font_size(64)
-    c.move_to(-vw / 2, 122); c.show_text(value)
+    text_center(c, title, 0, 46, 26, hexc("ffd166"))
+    text_center(c, value, 0, 122, 64, (1, 1, 1, 1))
     c.restore()
 
 
-def caption(c, text, k):
-    if k <= 0 or not text:
+def tag(c, x, y, txt, k):
+    """Small label like '4.5 BILLION YEARS'."""
+    if k <= 0:
         return
-    c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-    c.set_font_size(30)
-    tw = c.text_extents(text)[4]
-    c.set_source_rgba(0, 0, 0, 0.45 * k); rrect(c, W / 2 - tw / 2 - 22, 972, tw + 44, 52, 26); c.fill()
-    c.set_source_rgba(1, 1, 1, k); c.move_to(W / 2 - tw / 2, 1008); c.show_text(text)
+    c.save(); c.translate(x, y); c.scale(back_out(k), back_out(k))
+    c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD); c.set_font_size(32)
+    tw = c.text_extents(txt)[4]
+    c.set_source_rgba(*hexc("ffffff", 0.94)); rrect(c, -tw / 2 - 24, -32, tw + 48, 60, 30); c.fill()
+    text_center(c, txt, 0, 10, 32, hexc("1d2350"))
+    c.restore()
 
 
 def vignette(c, strength):
@@ -434,160 +526,400 @@ def vignette(c, strength):
     c.set_source(g); c.paint()
 
 
-# ------------------------------------------------------------------- render
 def camera(c, zoom, cx, cy, p=1.0):
-    """Camera transform with parallax factor p (0 = fixed sky, 1 = foreground)."""
     z = 1 + (zoom - 1) * p
     x = W / 2 + (cx - W / 2) * p
     y = H / 2 + (cy - H / 2) * p
     c.translate(W / 2, H / 2); c.scale(z, z); c.translate(-x, -y)
 
 
-def render(times, total, out_mp4, caption_words=None):
-    """times: start of each scene in seconds (len = len(SCENES)); total: video length."""
-    far, mid, fgs = harbour_static()
+# ------------------------------------------------------------------- timeline
+class Timeline:
+    def __init__(self, starts, ends, total):
+        self.s, self.e, self.total = starts, ends, total
+        self.vanish = ends[1] - 0.2                         # on "vanished"
+        self.street = starts[2] - 0.25
+        self.look = starts[2] + 0.55 * (ends[2] - starts[2])  # "look up"
+        self.dark = starts[3] + 0.4 * (ends[3] - starts[3])
+        self.beach = starts[4] - 0.25
+        self.tide = starts[4] + 0.55 * (ends[4] - starts[4])
+        self.outro = starts[5] - 0.3
+
+
+def build_people(tl):
+    """Four characters in the street, keyed to the story beats (times are absolute)."""
+    L, D = tl.look, tl.dark
+    S = tl.street
+    looks = [dict(sweater="e3a33b", skin=SKINS[0], hair="cap"),
+             dict(sweater="4f9fd6", skin=SKINS[2], hair="bun", hair_color="3b2a20"),
+             dict(sweater="d9566b", skin=SKINS[1], hair="spiky", hair_color="5a3a22", pants="3a3550"),
+             dict(sweater="7cc47a", skin=SKINS[3], hair="long", hair_color="1d1720")]
+    up = dict(head=-22.0, look=(0.15, -1.0))
+    tracks = [
+        # A walks in from the left with a smile, stops, looks up, points
+        Track([(S, pose(x=-200, walk=1, look=(1, 0))),
+               (L - 0.3, pose(x=520, walk=1, look=(1, 0))),
+               (L, pose(x=560, look=(1, 0))),
+               (L + 0.35, pose(x=560, **up, brows=0.6, mouth="o")),
+               (L + 0.9, pose(x=560, **up, brows=1, mouth="o", eyes=1.35, fa=(128.0, 30.0), squash=-0.6)),
+               (D, pose(x=560, **up, brows=0.8, mouth="frown", fa=(128.0, 30.0))),
+               (D + 0.8, pose(x=560, head=4, look=(1, 0.1), brows=-0.4, mouth="frown", fa=(40.0, 110.0), ba=(-40.0, -110.0)))],
+              spring=("fa", "ba", "head", "squash")),
+        # B and C chat, then look up one after the other
+        Track([(S, pose(x=880, talk=1, fa=(30.0, 70.0), look=(1, 0))),
+               (L - 0.1, pose(x=880, talk=0.6, fa=(40.0, 80.0), look=(1, 0))),
+               (L + 0.25, pose(x=880, **up, brows=0.7, mouth="o", fa=(10.0, 4.0))),
+               (L + 1.1, pose(x=880, **up, brows=1, mouth="open", eyes=1.3, fa=(135.0, 25.0), ba=(-135.0, -25.0), squash=-0.5)),
+               (D, pose(x=880, head=-6, look=(-1, 0), brows=0.5, mouth="flat", fa=(120.0, 60.0), ba=(-120.0, -60.0))),
+               (D + 0.8, pose(x=880, head=-6, look=(-1, 0), brows=-0.6, mouth="frown", fa=(60.0, 140.0), ba=(-60.0, -140.0)))],
+              spring=("fa", "ba", "head", "squash")),
+        Track([(S, pose(x=1080, talk=0.0, look=(-1, 0), mouth="smile")),
+               (L, pose(x=1080, talk=0.8, look=(-1, 0))),
+               (L + 0.5, pose(x=1080, **up, brows=0.5, mouth="o")),
+               (L + 1.0, pose(x=1080, **up, brows=1, mouth="o", eyes=1.4, fa=(150.0, 120.0), ba=(-150.0, -120.0))),
+               (D + 0.4, pose(x=1080, head=-12, look=(-1, -0.4), brows=0.8, mouth="o", fa=(150.0, 120.0), ba=(-150.0, -120.0)))],
+              spring=("fa", "ba", "head")),
+        # a kid points up first
+        Track([(S, pose(x=1340, look=(-1, 0), mouth="smile")),
+               (L - 0.2, pose(x=1340, look=(-0.3, -1), head=-15)),
+               (L + 0.1, pose(x=1340, head=-20, look=(-0.3, -1), brows=0.8, mouth="open", fa=(130.0, 25.0), squash=-0.5)),
+               (D + 0.5, pose(x=1340, head=-20, look=(-0.3, -1), brows=0.8, mouth="o", fa=(130.0, 25.0)))],
+              spring=("fa", "head", "squash")),
+    ]
+    scales = [1.45, 1.45, 1.45, 1.05]
+    facings = [1, 1, -1, -1]
+    return looks, tracks, scales, facings
+
+
+def render(tl, out_mp4):
+    space_bg = space_static()
+    sfar, smid, sfg = street_static()
     bbg, bfg = beach_static()
+    looks, tracks, scales, facings = build_people(tl)
+    kid = Track([(tl.beach, pose(x=560, look=(1, 0))),
+                 (tl.tide, pose(x=560, look=(1, 0.2), brows=0.4)),
+                 (tl.tide + 0.4, pose(x=600, walk=1, look=(1, 0.3), brows=0.8, mouth="o")),
+                 (tl.tide + 2.4, pose(x=860, walk=1, look=(1, 0.3), brows=0.8, mouth="o")),
+                 (tl.tide + 2.7, pose(x=880, look=(1, 0.3), brows=1, mouth="open", eyes=1.3, fa=(60.0, 140.0), ba=(-60.0, -140.0)))],
+                spring=("fa", "ba"))
     surf = surface(); c = cairo.Context(surf)
-    T = times + [total]
-    t_vanish = T[1] + 0.62 * (T[2] - T[1])
-    beach_at = T[3]
     ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra",
                            "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "medium",
                            "-crf", "18", "-pix_fmt", "yuv420p", str(out_mp4)], stdin=subprocess.PIPE)
-    n = int(math.ceil(total * FPS))
+    n = int(math.ceil(tl.total * FPS))
     for f in range(n):
         t = f / FPS
         c.set_operator(cairo.OPERATOR_SOURCE); c.set_source_rgb(0, 0, 0); c.paint()
         c.set_operator(cairo.OPERATOR_OVER)
-        if t < beach_at + 0.35:
-            # ------------------------------------------------ night harbour
-            moon_s = 1.0 if t < t_vanish else 1 - back_out(min(1, (t - t_vanish) / 0.45), 2.5) if t < t_vanish + 0.45 else 0.0
-            moon_s = clamp(moon_s)
-            flash = clamp((t - t_vanish) / 0.9) if t > t_vanish else 0
-            flash = 0 if flash >= 1 else flash
-            dark = ease((t - t_vanish - 0.3) / 2.5) if t > t_vanish else 0
-            # camera: slow push toward the character and moon, then a small pull back when it's dark
-            k1 = ease_io(t / max(0.1, t_vanish))
-            zoom = lerp(1.0, 1.18, k1)
-            cx, cy = lerp(W / 2, 1060, k1), lerp(H / 2, 470, k1)
-            if t > t_vanish:
-                k2 = ease_io((t - t_vanish) / (beach_at - t_vanish))
-                zoom = lerp(1.18, 1.05, k2); cx = lerp(1060, 990, k2); cy = lerp(470, 520, k2)
-            shake = 6 * math.exp(-6 * (t - t_vanish)) * math.sin(70 * t) if t > t_vanish else 0
-            for layer, p in (("sky", 0.12), ("far", 0.35), ("mid", 0.55), ("sea", 0.7), ("fg", 1.0)):
-                c.save(); camera(c, zoom, cx + shake, cy, p)
+
+        def space(t, outro=False):
+            # orbit: the Moon swings around Earth; the camera drifts in
+            if outro:
+                k = ease_io((t - tl.outro) / (tl.total - tl.outro))
+                zoom, cx, cy = lerp(1.25, 1.0, k), lerp(820, W / 2, k), H / 2
+            else:
+                k = ease_io(t / max(0.1, tl.vanish))
+                zoom, cx, cy = lerp(1.08, 1.45, k), lerp(980, 1180, k), lerp(H / 2, 520, k)
+                if t > tl.vanish:
+                    zoom += 0.02 * math.exp(-4 * (t - tl.vanish)) * math.sin(60 * t)
+            c.save(); camera(c, zoom, cx, cy, 0.25); c.set_source_surface(space_bg); c.paint(); c.restore()
+            c.save(); camera(c, zoom, cx, cy, 1.0)
+            ex, ey, er = 860, 560, 300
+            ang = -0.6 + t * 0.12
+            mx, my = ex + 600 * math.cos(ang), ey + 160 * math.sin(ang)
+            ms = 1.0
+            if not outro and t > tl.vanish - 0.6:  # shimmer, then gone
+                ms = 1 - back_out(clamp((t - tl.vanish) / 0.35), 2.2) if t > tl.vanish else 1 + 0.06 * math.sin((t - tl.vanish) * 60)
+            if outro:
+                ms = 0
+            behind = math.sin(ang) < 0
+            if behind:
+                draw_moon(c, mx, my, 82 * (0.9 + 0.1 * math.sin(ang)), clamp(ms))
+            draw_earth(c, ex, ey, er, t)
+            if not behind:
+                draw_moon(c, mx, my, 82 * (0.9 + 0.1 * math.sin(ang)), clamp(ms))
+            if not outro:
+                # the orbit path, drawn as a faint dotted ellipse
+                c.set_source_rgba(1, 1, 1, 0.12 * (1 - clamp((t - tl.vanish) / 1.5)))
+                c.set_line_width(2); c.set_dash([6, 14])
+                c.save(); c.translate(ex, ey); c.scale(600, 160); c.arc(0, 0, 1, 0, 2 * math.pi); c.restore(); c.stroke()
+                c.set_dash([])
+                burst(c, mx, my, clamp((t - tl.vanish) / 1.1) if t > tl.vanish else 0)
+            c.restore()
+            if not outro:
+                tag(c, W / 2, 110, "4.5 BILLION YEARS IN ORBIT", clamp((t - tl.s[0] - 2.2) / 0.4) * clamp((tl.e[0] + 0.4 - t) / 0.3))
+            else:
+                k = clamp((t - tl.outro - 0.6) / 0.6)
+                text_center(c, "...and that's only the beginning.", W / 2, 950, 58, (1, 1, 1, k), cairo.FONT_WEIGHT_BOLD)
+
+        def street(t):
+            dark = ease((t - tl.dark) / 2.0) if t > tl.dark else 0
+            k = ease_io((t - tl.street) / 2.0)
+            zoom, cx, cy = lerp(1.32, 1.18, k), lerp(820, 960, k), lerp(600, 540, k)
+            if t > tl.look:  # tilt up toward the sky when everybody looks up
+                k2 = ease_io((t - tl.look) / 1.6)
+                cy = lerp(cy, 380, k2); zoom = lerp(zoom, 1.22, k2)
+            if t > tl.dark:
+                k3 = ease_io((t - tl.dark) / 2.5)
+                cy = lerp(380, 540, k3); zoom = lerp(1.22, 1.12, k3)
+            for layer, p in (("sky", 0.15), ("far", 0.4), ("mid", 0.7), ("fg", 1.0)):
+                c.save(); camera(c, zoom, cx, cy, p)
                 if layer == "sky":
-                    draw_harbour_sky(c, t, dark, moon_s, flash)
+                    draw_street_sky(c, t, dark)
                 elif layer == "far":
-                    c.set_source_surface(far); c.paint_with_alpha(1 - 0.5 * dark)
+                    c.set_source_surface(sfar); c.paint_with_alpha(1 - 0.45 * dark)
                 elif layer == "mid":
-                    c.set_source_surface(mid); c.paint_with_alpha(1 - 0.35 * dark)
-                elif layer == "sea":
-                    draw_sea(c, t, dark, moon_s)
+                    c.set_source_surface(smid); c.paint()
+                    c.set_source_rgba(0.02, 0.02, 0.08, 0.35 * dark); c.rectangle(-300, -300, W + 600, 1100); c.fill()
                 else:
-                    c.set_source_surface(fgs); c.paint()
-                    # lamp light pool (warmer and more important once the Moon is gone)
-                    glow(c, 1110, 520, 260, hexc("ffcf7a"), 0.35 + 0.25 * dark)
-                    glow(c, 1000, 800, 330, hexc("ffb85c"), 0.12 + 0.18 * dark)
-                    if t < T[1]:
-                        pose = POSES["look_up"]
-                    elif t < t_vanish:
-                        pose = pose_mix(POSES["look_up"], POSES["point_up"], ease((t - T[1]) / 0.6))
-                    elif t < t_vanish + 2.2:
-                        pose = pose_mix(POSES["point_up"], POSES["shock"], ease((t - t_vanish) / 0.25))
-                    else:
-                        pose = pose_mix(POSES["shock"], POSES["shrug"], ease((t - t_vanish - 2.2) / 0.5))
-                    draw_person(c, 900, 802, 1.2, pose, t, lit=1 - 0.35 * dark)
+                    c.set_source_surface(sfg); c.paint()
+                    for lx in (330, 1550):
+                        glow(c, lx, 440, 300, hexc("ffd58a"), 0.35 + 0.25 * dark)
+                        c.save(); c.translate(lx, 780); c.scale(1, 0.22)
+                        glow(c, 0, 0, 260, hexc("ffcf7a"), 0.25 + 0.2 * dark); c.restore()
+                    for i, (tr, lk, sc, fc) in enumerate(zip(tracks, looks, scales, facings)):
+                        p = tr.at(t)
+                        if p.get("walk"):
+                            p["walk"] = p["x"] / 38.0  # leg phase follows distance walked
+                        draw_person(c, p["x"], 772, sc, p, t, lk, lit=1 - 0.4 * dark, facing=fc, seed=i)
                 c.restore()
-            # night darkening and the colour of light
-            c.set_source_rgba(0.02, 0.03, 0.1, 0.42 * dark); c.paint()
-            if T[2] <= t:
-                k = clamp((t - T[2] - 0.6) / 0.5) * clamp((beach_at - t) / 0.4)
-                pill(c, W / 2, 110, "WITHOUT THE MOON, NIGHTS GET", "~100x darker", k)
-        if t >= beach_at:
-            # ---------------------------------------------------- morning beach
-            lt = t - beach_at
-            alpha = clamp(lt / 0.35)
-            tide_k = ease_io((t - T[4] - 1.6) / 2.4) if t > T[4] else 0
+            c.set_source_rgba(0.02, 0.03, 0.1, 0.4 * dark); c.paint()
+            pill(c, W / 2, 90, "WITHOUT MOONLIGHT, NIGHTS GET", "~100x darker",
+                 clamp((t - tl.dark - 1.0) / 0.5) * clamp((tl.beach - t) / 0.3))
+
+        def beach(t):
+            lt = t - tl.beach
+            tide_k = ease_io((t - tl.tide) / 2.6) if t > tl.tide else 0
             tide = lerp(1.0, 0.32, tide_k)
             zoom = lerp(1.18, 1.06, ease_io(lt / 3.5))
-            if t > T[5]:
-                zoom = lerp(1.06, 1.14, ease_io((t - T[5]) / 3))
-            c.push_group()
             c.save(); camera(c, zoom, W / 2 + 60, H / 2 + 30, 1.0)
             draw_beach(c, lt, tide, bbg, bfg)
-            look = dict(POSES["shrug"]); look["look"] = (0.9, 0.2)
-            draw_person(c, 760, 1010, 1.2, pose_mix(POSES["look_up"], look, ease(lt / 0.8)), t, sweater="e3a33b")
+            p = kid.at(t)
+            if p.get("walk"):
+                p["walk"] = p["x"] / 38.0
+            draw_person(c, p["x"], 1010, 1.3, p, t, dict(sweater="ff8a5c", skin=SKINS[1], hair="spiky", hair_color="5a3a22"), seed=7)
             c.restore()
-            if t > T[4]:
+            if t > tl.tide - 0.8:
                 pct = round(100 - 68 * tide_k)
-                pill(c, W / 2, 90, "HIGH TIDE WITHOUT THE MOON", f"{pct}%", clamp((t - T[4] - 0.5) / 0.5))
-            c.pop_group_to_source(); c.paint_with_alpha(alpha)
-        vignette(c, 0.45)
-        if caption_words:
-            caption(c, caption_words(t), 1.0)
-        # fade in / out
-        if t < 0.6:
-            c.set_source_rgba(0, 0, 0, 1 - t / 0.6); c.paint()
-        if t > total - 1.0:
-            c.set_source_rgba(0, 0, 0, clamp((t - (total - 1.0)) / 1.0)); c.paint()
+                pill(c, W / 2, 90, "HIGH TIDE WITHOUT THE MOON", f"{pct}%", clamp((t - tl.tide + 0.8) / 0.5))
+
+        # which set, with quick zoom-dissolves between them
+        cuts = [(tl.street, space, street), (tl.beach, street, beach), (tl.outro, beach, lambda tt: space(tt, True))]
+        drawn = False
+        for at, a, b in cuts:
+            if at - 0.2 <= t < at + 0.2:  # transition window
+                k = ease_io((t - at + 0.2) / 0.4)
+                c.push_group(); a(t); c.pop_group_to_source(); c.paint()
+                c.push_group(); c.translate(W / 2, H / 2); c.scale(1.12 - 0.12 * k, 1.12 - 0.12 * k); c.translate(-W / 2, -H / 2)
+                b(t); c.pop_group_to_source(); c.paint_with_alpha(k)
+                drawn = True
+                break
+        if not drawn:
+            if t < tl.street:
+                space(t)
+            elif t < tl.beach:
+                street(t)
+            elif t < tl.outro:
+                beach(t)
+            else:
+                space(t, True)
+        vignette(c, 0.42)
+        if t < 0.8:
+            c.set_source_rgba(0, 0, 0, 1 - t / 0.8); c.paint()
+        if t > tl.total - 1.2:
+            c.set_source_rgba(0, 0, 0, clamp((t - (tl.total - 1.2)) / 1.2)); c.paint()
         surf.flush()
         ff.stdin.write(bytes(surf.get_data()))
     ff.stdin.close(); ff.wait()
 
 
-def scene_starts(words, scenes):
-    """First word time of each scene, from word timings [{text,start,end}]."""
-    starts, i = [], 0
-    for s in scenes:
-        starts.append(words[min(i, len(words) - 1)]["start"] if words else 0)
-        i += len(s.split())
-    starts[0] = 0.0
-    return starts
+# --------------------------------------------------------------------- sound
+def sfx_track(tl):
+    n = int(tl.total * SR) + SR
+    out = np.zeros(n, np.float32)
+    rng = np.random.default_rng(1)
+
+    def add(sig, at, gain=1.0):
+        i = int(at * SR)
+        j = min(n, i + len(sig))
+        if i < n:
+            out[i:j] += gain * sig[: j - i]
+
+    def env(length, a, d):
+        e = np.ones(length, np.float32)
+        ai, di = int(a * SR), int(d * SR)
+        e[:ai] = np.linspace(0, 1, ai)
+        e[-di:] *= np.linspace(1, 0, di)
+        return e
+
+    def lowpass(x, k):
+        y = np.empty_like(x); acc = 0.0
+        for i in range(len(x)):  # tiny one-pole filter; fine for short sounds
+            acc += k * (x[i] - acc); y[i] = acc
+        return y
+
+    def whoosh(d=0.6):
+        m = int(d * SR)
+        noise = rng.standard_normal(m).astype(np.float32)
+        k = np.linspace(0.02, 0.25, m) * np.hanning(m) + 0.01
+        y = np.empty(m, np.float32); acc = 0.0
+        for i in range(m):
+            acc += k[i] * (noise[i] - acc); y[i] = acc
+        return y * np.hanning(m) * 1.6
+
+    def boom(d=1.8):
+        m = int(d * SR); tt = np.arange(m) / SR
+        f = 70 * np.exp(-tt * 1.2) + 32
+        y = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-tt * 2.2)
+        return (y + 0.25 * lowpass(rng.standard_normal(m).astype(np.float32), 0.02) * np.exp(-tt * 3)).astype(np.float32)
+
+    def sparkle(d=1.2):
+        m = int(d * SR); tt = np.arange(m) / SR; y = np.zeros(m, np.float32)
+        for i, f in enumerate([1760, 2349, 2637, 3136, 3520, 4186]):
+            st = int(i * 0.06 * SR)
+            seg = np.sin(2 * np.pi * f * tt[: m - st]) * np.exp(-tt[: m - st] * 5)
+            y[st:] += 0.15 * seg
+        return y
+
+    def pop():
+        m = int(0.12 * SR); tt = np.arange(m) / SR
+        return (np.sin(2 * np.pi * (600 - 3000 * tt) * tt) * np.exp(-tt * 40)).astype(np.float32)
+
+    def tick():
+        m = int(0.03 * SR); tt = np.arange(m) / SR
+        return (np.sin(2 * np.pi * 2200 * tt) * np.exp(-tt * 200)).astype(np.float32)
+
+    # ambiences
+    def drone(a, b):
+        m = int((b - a) * SR); tt = np.arange(m) / SR
+        y = 0.35 * np.sin(2 * np.pi * 55 * tt) + 0.25 * np.sin(2 * np.pi * 82.4 * tt + np.sin(tt * 0.5))
+        y *= 0.6 + 0.4 * np.sin(tt * 0.7)
+        return (y * env(m, 1.0, 0.6)).astype(np.float32)
+
+    def crickets(a, b):
+        m = int((b - a) * SR); tt = np.arange(m) / SR
+        chirp = (np.sin(2 * np.pi * 4300 * tt) * (np.sin(2 * np.pi * 30 * tt) > 0.3)
+                 * (np.sin(2 * np.pi * 1.4 * tt) > 0.6))
+        return (0.12 * chirp * env(m, 0.5, 0.5)).astype(np.float32)
+
+    def waves(a, b):
+        m = int((b - a) * SR); tt = np.arange(m) / SR
+        nz = rng.standard_normal(m).astype(np.float32)
+        k = 0.03
+        y = np.empty(m, np.float32); acc = 0.0
+        for i in range(m):
+            acc += k * (nz[i] - acc); y[i] = acc
+        swell = 0.35 + 0.65 * (0.5 + 0.5 * np.sin(2 * np.pi * tt / 5.5)) ** 2
+        return (y * 3.0 * swell * env(m, 0.8, 0.8)).astype(np.float32)
+
+    add(drone(0, tl.street + 0.3), 0, 0.5)
+    add(crickets(0, tl.beach - tl.street + 0.3), tl.street, 0.6)
+    add(waves(0, tl.outro - tl.beach + 0.3), tl.beach, 0.8)
+    add(drone(0, tl.total - tl.outro), tl.outro, 0.45)
+    add(sparkle(), tl.vanish - 0.55, 0.7)
+    add(boom(), tl.vanish, 0.9)
+    add(sparkle(1.6), tl.vanish + 0.05, 0.6)
+    for at in (tl.street, tl.beach, tl.outro):
+        add(whoosh(), at - 0.35, 0.55)
+    add(pop(), tl.s[0] + 2.2, 0.3)                       # orbit tag
+    add(pop(), tl.dark + 1.0, 0.35); add(pop(), tl.tide - 0.8, 0.35)
+    for i in range(36):                                  # tide counter ticks
+        add(tick(), tl.tide + i * (2.6 / 36), 0.25)
+    return out
+
+
+def write_wav(path, x):
+    x = np.clip(x, -1, 1)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR)
+        w.writeframes((x * 32767).astype(np.int16).tobytes())
+
+
+# --------------------------------------------------------------------- main
+async def tts(text, voice, path, rate="+0%"):
+    import edge_tts
+    words = []
+    com = edge_tts.Communicate(text, voice, rate=rate, boundary="WordBoundary")
+    with open(path, "wb") as f:
+        async for ch in com.stream():
+            if ch["type"] == "audio":
+                f.write(ch["data"])
+            elif ch["type"] == "WordBoundary":
+                words.append(ch["offset"] / 1e7)
+    return words
+
+
+def duration(path):
+    return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+                                 "default=nw=1:nk=1", str(path)], capture_output=True, text=True).stdout)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--local", help="output folder for a silent test render")
     a = ap.parse_args()
-    text = " ".join(SCENES)
+    work = Path(a.local) if a.local else Path("/tmp/pilot")
+    work.mkdir(parents=True, exist_ok=True)
+    starts, ends, t = [], [], 0.8
+    clips = []
+    for i, (txt, pause) in enumerate(SCENES):
+        if a.local:
+            d = len(txt.split()) * 0.34
+        else:
+            p = work / f"v{i}.mp3"
+            asyncio.run(tts(txt, os.environ.get("VOICE") or "en-US-BrianMultilingualNeural", p,
+                            os.environ.get("VOICE_RATE") or "+8%"))
+            d = duration(p) - 0.15
+            clips.append((p, t))
+        starts.append(t); ends.append(t + d)
+        t += d + pause
+    total = t + 0.8
+    tl = Timeline(starts, ends, total)
+    render(tl, work / "video.mp4")
+    sfx = sfx_track(tl)
     if a.local:
-        out = Path(a.local); out.mkdir(parents=True, exist_ok=True)
-        toks = text.split(); step = 0.36
-        words = [{"text": w, "start": 0.4 + i * step, "end": 0.4 + (i + 1) * step} for i, w in enumerate(toks)]
-        starts = scene_starts(words, SCENES)
-        total = words[-1]["end"] + 1.6
-        render(starts, total, out / "pilot_silent.mp4")
-        print("wrote", out / "pilot_silent.mp4", f"{total:.1f}s")
+        write_wav(work / "sfx.wav", sfx * 0.5)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(work / "video.mp4"), "-i", str(work / "sfx.wav"),
+                        "-c:v", "copy", "-c:a", "aac", "-shortest", str(work / "pilot_local.mp4")], check=True)
+        print("wrote", work / "pilot_local.mp4", f"{total:.1f}s")
         return
+    # crowd reactions in the pause after scene 3
+    for k, (dt, voice, txt) in enumerate(REACTIONS):
+        p = work / f"r{k}.mp3"
+        asyncio.run(tts(txt, voice, p, "+10%"))
+        clips.append((p, ends[2] + 0.15 + dt))
+    # one voice track: narration + reactions placed on the timeline
+    inputs, parts = [], []
+    for k, (p, at) in enumerate(clips):
+        inputs += ["-i", str(p)]
+        ms = int(at * 1000)
+        gain = 0.8 if k >= len(SCENES) else 1.0
+        parts.append(f"[{k}:a]aresample=48000,aformat=channel_layouts=mono,volume={gain},adelay={ms}|{ms}[c{k}]")
+    mixin = "".join(f"[c{k}]" for k in range(len(clips)))
+    fc = ";".join(parts) + f";{mixin}amix=inputs={len(clips)}:normalize=0:duration=longest[v]"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", fc, "-map", "[v]",
+                    "-t", f"{total:.2f}", str(work / "voice.wav")], check=True)
+    write_wav(work / "sfx.wav", sfx * 0.6)
     import bot
-    work = Path("/tmp/pilot"); work.mkdir(exist_ok=True)
-    voice = work / "voice.mp3"
-    words = bot.make_voice(text, voice)
-    offset = 0.5
-    for w in words:
-        w["start"] += offset; w["end"] += offset
-    starts = scene_starts(words, SCENES)
-    total = words[-1]["end"] + 1.8
-    render(starts, total, work / "video.mp4")
     drive, _ = bot.google_services()
     root = os.environ["DRIVE_FOLDER_ID"]
     inst = bot.drive_child_folder(drive, bot.drive_child_folder(drive, root, "Music"), "Instrumental")
     tracks = [f for f in bot.drive_list(drive, inst) if f["name"].lower().endswith(".mp3")]
-    pick = random.Random(4).choice(tracks)
+    pick = next((f for f in tracks if "Ghost Of Andromeda" in f["name"]), random.Random(4).choice(tracks))
     music = work / "music.mp3"
     bot.drive_download(drive, pick, music)
     gap = bot.MUSIC_GAP
-    af = (f"[1:a]adelay={int(offset*1000)}|{int(offset*1000)},aresample=48000,aformat=channel_layouts=stereo,"
-          f"highpass=f=80,equalizer=f=3500:t=q:w=1:g=3,acompressor=threshold=0.08:ratio=4:attack=5:release=120:makeup=2,"
-          f"loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000,asplit=2[vo1][vo2];"
-          f"[2:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I={-16-gap}:TP=-8:LRA=7,aresample=48000,"
-          f"afade=t=in:d=1,afade=t=out:st={total-2:.2f}:d=2[mu];"
-          f"[mu][vo2]sidechaincompress=threshold=0.03:ratio=6:attack=30:release=400[mud];"
-          f"[vo1][mud]amix=inputs=2:duration=first:normalize=0,volume=2dB,alimiter=limit=0.95[a]")
-    final = work / "pilot_moon.mp4"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(work / "video.mp4"), "-i", str(voice),
-                    "-stream_loop", "-1", "-i", str(music), "-filter_complex", af,
+    af = ("[1:a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=80,equalizer=f=3500:t=q:w=1:g=3,"
+          "acompressor=threshold=0.08:ratio=4:attack=5:release=120:makeup=2,loudnorm=I=-16:TP=-1.5:LRA=7,"
+          "aresample=48000,asplit=2[vo1][vo2];"
+          f"[2:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I={-16 - gap}:TP=-8:LRA=7,aresample=48000,"
+          f"afade=t=in:d=1.5,afade=t=out:st={total - 2.5:.2f}:d=2.5[mu];"
+          "[mu][vo2]sidechaincompress=threshold=0.03:ratio=6:attack=30:release=400[mud];"
+          "[3:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.9[fx];"
+          "[vo1][mud][fx]amix=inputs=3:duration=first:normalize=0,volume=2dB,alimiter=limit=0.95[a]")
+    final = work / "pilot_moon_v2.mp4"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(work / "video.mp4"), "-i", str(work / "voice.wav"),
+                    "-stream_loop", "-1", "-i", str(music), "-i", str(work / "sfx.wav"), "-filter_complex", af,
                     "-map", "0:v", "-map", "[a]", "-t", f"{total:.2f}", "-c:v", "copy", "-c:a", "aac",
                     "-b:a", "192k", "-movflags", "+faststart", str(final)], check=True)
     from googleapiclient.http import MediaFileUpload
