@@ -199,10 +199,12 @@ def draw_person(c, x, y, s, p, t, look_cfg, lit=1.0, facing=1, seed=0):
     hip_y = -112 + bob
     ink = mix(hexc("1c1d2e"), hexc("0b0b14"), dim)
     c.set_source_rgba(*mix(pants, (0, 0, 0, 1), 0.35 * dim))
-    limb(c, -8, hip_y, -28 * stride, 58, 18 * max(0, -stride) + 4, 54, 14)
-    limb(c, 8, hip_y, 28 * stride, 58, 18 * max(0, stride) + 4, 54, 14)
+    # knees only bend backwards: the leg behind the body bends most (that reads as walking forward)
+    for hx, a in ((-8, -28 * stride), (8, 28 * stride)):
+        knee = -4 if a >= 0 else -(8 + 1.1 * abs(a))
+        limb(c, hx, hip_y, a, 58, knee, 54, 14)
     sh_y = -206 + bob + breathe
-    arm_swing = 22 * stride if p["walk"] else 0
+    arm_swing = -22 * stride if p["walk"] else 0  # arms swing opposite to the legs
     c.set_source_rgba(*ink)
     limb(c, -13, sh_y + 16, p["ba"][0] - arm_swing, 50, p["ba"][1], 46, 12)
     g = cairo.LinearGradient(-40, 0, 40, 0)

@@ -651,16 +651,26 @@ def render_scene(c, plan, i, t, st):
             draw_image(c, img, px, py, k, 0.05 * math.sin(t * 1.5 + px))
     ground = GROUND.get(s.name, 900)
     order = sorted(sc["_tracks"], key=lambda at: at[0].get("depth", 0))
+    in_reactions = bool(sc.get("reactions")) and plan.e[i] < t < plan.end[i] - 0.3
     for a, tr in order:
         p = tr.at(t)
+        facing = a.get("facing", 1)
         if p.get("walk"):
             p["walk"] = p["x"] / 38.0
+            dx = tr.at(t + 0.1)["x"] - tr.at(t - 0.1)["x"]
+            if abs(dx) > 1:  # walkers face the way they walk
+                facing = 1 if dx > 0 else -1
+        # mouths never move over the narrator, only while bystanders react
+        if in_reactions and p.get("mouth") in ("o", "open"):
+            p["talk"] = 0.6
+        elif not in_reactions:
+            p["talk"] = 0.0
         if a.get("act") == "wave" or any(b.get("act") == "wave" for b in a.get("do", [])):
             if abs(p["fa"][0] - 140) < 20:
                 p["fa"] = (p["fa"][0], p["fa"][1] + 25 * math.sin(t * 9))
         look = plan.cast.get(a.get("id", "A"), DEFAULT_CAST["A"])
         draw_person(c, p["x"], ground + a.get("dy", 0), a.get("scale", 1.35), p, t, look,
-                    lit=1 - 0.45 * dark, facing=a.get("facing", 1), seed=hash(a.get("id", "A")) % 7)
+                    lit=1 - 0.45 * dark, facing=facing, seed=sum(map(ord, a.get("id", "A"))) % 7)
     c.restore()
     if dark:
         c.set_source_rgba(0.02, 0.03, 0.1, 0.45 * dark); c.paint()
@@ -699,7 +709,11 @@ def P_emoji(ch, px):
 
 
 def transition_needed(a, b):
-    return a["_set"] is not b["_set"]
+    return True  # every scene change blends; a change of set also zooms
+
+
+def same_set(a, b):
+    return a["_set"] is b["_set"]
 
 
 def render(plan, out_mp4, limit=None):
@@ -718,13 +732,15 @@ def render(plan, out_mp4, limit=None):
         if i > 0 and transition_needed(plan.scenes[i - 1], plan.scenes[i]) and t < plan.end[i - 1] + 0.2:
             k = ease_io((t - plan.end[i - 1] + 0.2) / 0.4)
             c.push_group(); render_scene(c, plan, i - 1, t, st); c.pop_group_to_source(); c.paint()
-            c.push_group(); c.translate(W / 2, H / 2); c.scale(1.12 - 0.12 * k, 1.12 - 0.12 * k); c.translate(-W / 2, -H / 2)
+            z = 1.0 if same_set(plan.scenes[i - 1], plan.scenes[i]) else 1.12 - 0.12 * k
+            c.push_group(); c.translate(W / 2, H / 2); c.scale(z, z); c.translate(-W / 2, -H / 2)
             render_scene(c, plan, i, t, st); c.pop_group_to_source(); c.paint_with_alpha(k)
         elif (i + 1 < len(plan.scenes) and transition_needed(plan.scenes[i], plan.scenes[i + 1])
               and t > plan.end[i] - 0.2):
             k = ease_io((t - plan.end[i] + 0.2) / 0.4)
             c.push_group(); render_scene(c, plan, i, t, st); c.pop_group_to_source(); c.paint()
-            c.push_group(); c.translate(W / 2, H / 2); c.scale(1.12 - 0.12 * k, 1.12 - 0.12 * k); c.translate(-W / 2, -H / 2)
+            z = 1.0 if same_set(plan.scenes[i], plan.scenes[i + 1]) else 1.12 - 0.12 * k
+            c.push_group(); c.translate(W / 2, H / 2); c.scale(z, z); c.translate(-W / 2, -H / 2)
             render_scene(c, plan, i + 1, t, st); c.pop_group_to_source(); c.paint_with_alpha(k)
         else:
             render_scene(c, plan, i, t, st)
@@ -817,7 +833,7 @@ def sfx_track(plan):
         if kind:
             a = plan.s[i] - (0.4 if i else 0.8)
             add(bed(kind, plan.end[i] - a + 0.4), a, 1.0)
-        if i > 0 and transition_needed(plan.scenes[i - 1], sc):
+        if i > 0 and not same_set(plan.scenes[i - 1], sc):
             add(whoosh(), plan.end[i - 1] - 0.35, 0.5)
         for pr in sc.get("props", []):
             add(pop(), plan.frac(i, pr.get("at", 0)), 0.25)
@@ -877,6 +893,17 @@ def voices(spec, work, local=False):
                 if attempt == 3:
                     raise
         durs.append(max(0.5, duration(p) - 0.12)); clips.append(p)
+        rlen = 0.0
+        for j, r in enumerate(sc.get("reactions", [])):
+            rp = work / f"r{i:03d}_{j}.mp3"
+            try:
+                asyncio.run(tts(r["text"], r.get("voice", "en-US-AnaNeural"), rp, "+10%"))
+                r["_clip"], r["_dur"] = str(rp), duration(rp)
+                rlen += r["_dur"] + 0.1
+            except Exception as e:
+                print("reaction skipped:", e)
+        if rlen:  # the narrator waits until the bystanders have finished
+            sc["pause"] = max(float(sc.get("pause", 0.35)), rlen + 0.5)
     return durs, clips
 
 
@@ -888,16 +915,13 @@ def mix_audio(plan, clips, work, music):
         parts.append(f"[{k}:a]aresample=48000,aformat=channel_layouts=mono,adelay={ms}|{ms}[c{k}]"); k += 1
     for i, sc in enumerate(plan.scenes):  # reactions in the pause after the scene
         at = plan.e[i] + 0.15
-        for j, r in enumerate(sc.get("reactions", [])):
-            p = work / f"r{i:03d}_{j}.mp3"
-            try:
-                asyncio.run(tts(r["text"], r.get("voice", "en-US-AnaNeural"), p, "+10%"))
-            except Exception as e:
-                print("reaction skipped:", e); continue
-            inputs += ["-i", str(p)]
+        for r in sc.get("reactions", []):
+            if not r.get("_clip"):
+                continue
+            inputs += ["-i", r["_clip"]]
             ms = int(at * 1000)
             parts.append(f"[{k}:a]aresample=48000,aformat=channel_layouts=mono,volume=0.8,adelay={ms}|{ms}[c{k}]"); k += 1
-            at += duration(p) + 0.1
+            at += r["_dur"] + 0.1
     # mix in groups to keep the ffmpeg graph small
     voice = work / "voice.wav"
     fc = ";".join(parts) + ";" + "".join(f"[c{j}]" for j in range(k)) + f"amix=inputs={k}:normalize=0:duration=longest[v]"
