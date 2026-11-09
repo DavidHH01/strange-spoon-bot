@@ -625,6 +625,13 @@ def process_drive():
                 if youtube_thumbnail(youtube, vid, make_thumbnail(out, tmp / "thumb.jpg")):
                     print(f"[{folder['name']}] thumbnail set")
                 url = f"https://youtube.com/shorts/{vid}"
+                if short.get("format") == "milo":  # keep a copy in Drive to review before it goes live
+                    try:
+                        from googleapiclient.http import MediaFileUpload
+                        drive.files().create(body={"name": "video.mp4", "parents": [folder["id"]]},
+                                             media_body=MediaFileUpload(str(out), mimetype="video/mp4")).execute()
+                    except Exception as e:
+                        print(f"[{folder['name']}] could not copy the video to Drive: {e}")
                 drive_write_text(drive, folder["id"], "published.txt",
                                  f"{url}\nScheduled for: {at or 'published immediately'}\n")
                 drive.files().update(fileId=folder["id"], addParents=published,
