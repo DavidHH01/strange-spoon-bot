@@ -42,10 +42,12 @@ def main():
                 st = items[0]["status"]
                 if st.get("privacyStatus") == "public":
                     print(f"[{f['name']}] {vid} is already public, left alone"); continue
-                # a private video keeps its publish date; going through unlisted clears it
-                for priv in ("unlisted", "private"):
+                # publishAt null cancels the scheduled release; the video stays private
+                for priv in ("private",):
                     youtube.videos().update(part="status", body={"id": vid, "status": {
-                        "privacyStatus": priv, "selfDeclaredMadeForKids": False}}).execute()
+                        "privacyStatus": priv, "selfDeclaredMadeForKids": False, "publishAt": None}}).execute()
+                import time
+                time.sleep(3)
                 after = youtube.videos().list(part="status", id=vid).execute()["items"][0]["status"]
                 print(f"[{f['name']}] {vid}: {st.get('privacyStatus')} {st.get('publishAt')} -> "
                       f"{after.get('privacyStatus')} {after.get('publishAt')}")
