@@ -42,12 +42,15 @@ def main():
                 st = items[0]["status"]
                 if st.get("privacyStatus") == "public":
                     print(f"[{f['name']}] {vid} is already public, left alone"); continue
-                new = {"privacyStatus": "private", "selfDeclaredMadeForKids": False, "publishAt": None}
-                youtube.videos().update(part="status", body={"id": vid, "status": new}).execute()
+                # a private video keeps its publish date; going through unlisted clears it
+                for priv in ("unlisted", "private"):
+                    youtube.videos().update(part="status", body={"id": vid, "status": {
+                        "privacyStatus": priv, "selfDeclaredMadeForKids": False}}).execute()
                 after = youtube.videos().list(part="status", id=vid).execute()["items"][0]["status"]
                 print(f"[{f['name']}] {vid}: {st.get('privacyStatus')} {st.get('publishAt')} -> "
                       f"{after.get('privacyStatus')} {after.get('publishAt')}")
-            drive.files().update(fileId=f["id"], body={"name": "replaced " + f["name"]}).execute()
+            if not f["name"].startswith("replaced "):
+                drive.files().update(fileId=f["id"], body={"name": "replaced " + f["name"]}).execute()
 
 
 if __name__ == "__main__":
