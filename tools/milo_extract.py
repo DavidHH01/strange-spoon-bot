@@ -114,3 +114,39 @@ for name, (x, y, w, h) in zip(HANDS, boxes):
 
 json.dump(meta, open(os.path.join(OUT, "meta.json"), "w"), indent=1, default=float)
 print(json.dumps({k: v for k, v in meta.items() if k.startswith("hand")}, default=float))
+
+# ================================================================ side view (faces right)
+sd = cv2.imread(os.path.join(SRC, "side.jpg"))
+sfg = bg_mask(sd)
+sfg_shoe = bg_mask(sd, 248)
+SX, SY = 1040, 1958                        # origin between the feet
+# head (anchor = neck pivot), eye / brow / mouth painted out
+x0, y0, x1, y1 = 720, 90, 1330, 800
+head = sd[y0:y1, x0:x1].copy()
+hm = sfg[y0:y1, x0:x1].copy()
+cut = np.zeros_like(hm); cv2.circle(cut, (997 - x0, 512 - y0), 262, 1, -1); cut[: 560 - y0] = 1
+cut[515 - y0: 592 - y0, 1200 - x0:] = 1      # keep the nose
+hm &= cut
+paint = np.zeros(hm.shape, np.uint8)
+cv2.ellipse(paint, (1168 - x0, 500 - y0), (60, 80), 0, 0, 360, 255, -1)
+cv2.rectangle(paint, (1115 - x0, 378 - y0), (1205 - x0, 425 - y0), 255, -1)
+cv2.rectangle(paint, (1165 - x0, 612 - y0), (1262 - x0, 662 - y0), 255, -1)
+head = cv2.inpaint(head, paint, 25, cv2.INPAINT_TELEA)
+save("side_head", head, hm, meta, (1030 - x0, 790 - y0))
+# torso incl. hood and folded sleeve, cut at the hem (the hanging hand is redrawn by the rig)
+x0, y0, x1, y1 = 800, 780, 1230, 1424
+tm = sfg[y0:y1, x0:x1].copy()
+save("side_torso", sd[y0:y1, x0:x1].copy(), tm, meta, (SX - x0, SY - y0))
+# relaxed hand seen from the side (anchor = wrist at the top)
+x0, y0, x1, y1 = 975, 1400, 1100, 1540
+m = sfg[y0:y1, x0:x1].copy()
+skin = (sd[y0:y1, x0:x1, 2] > 200) & (sd[y0:y1, x0:x1, 1] > 140)
+m &= skin.astype(np.uint8)
+save("hand_side", sd[y0:y1, x0:x1].copy(), m, meta, (1037 - x0, 1418 - y0))
+meta["hand_side"]["lean"] = 180.0           # fingers hang down in the sheet
+# shoe (anchor = ankle); trouser pixels removed
+x0, y0, x1, y1 = 970, 1815, 1200, 1965
+m = sfg_shoe[y0:y1, x0:x1].copy()
+m &= (sd[y0:y1, x0:x1].min(axis=2) > 120).astype(np.uint8)
+save("side_shoe", sd[y0:y1, x0:x1].copy(), m, meta, (1040 - x0, 1878 - y0))
+json.dump(meta, open(os.path.join(OUT, "meta.json"), "w"), indent=1, default=float)
