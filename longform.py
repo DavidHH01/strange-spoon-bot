@@ -31,6 +31,7 @@ import wave
 from pathlib import Path
 
 import cairocffi as cairo
+from milo import draw_milo
 import numpy as np
 
 import pilot as P
@@ -403,23 +404,29 @@ ACTIONS = {
     "smile": dict(mouth="open", brows=0.3),
     "talk": dict(talk=1.0, fa=(30.0, 70.0)),
     "explain": dict(talk=1.0, fa=(75.0, 40.0), brows=0.3),
-    "point": dict(fa=(85.0, 5.0), brows=0.3, mouth="open"),
-    "point_up": dict(fa=(130.0, 25.0), head=-18, look=(0.3, -1), brows=0.6, mouth="open"),
+    "point": dict(fa=(85.0, 5.0), brows=0.3, mouth="open", hf="point"),
+    "point_up": dict(fa=(130.0, 25.0), head=-18, look=(0.3, -1), brows=0.6, mouth="open", hf="point"),
     "look_up": dict(head=-22, look=(0.15, -1), brows=0.5, mouth="o"),
     "look_left": dict(look=(-1, 0)),
     "look_right": dict(look=(1, 0)),
-    "shock": dict(fa=(135.0, 25.0), ba=(-135.0, -25.0), brows=1.0, mouth="o", eyes=1.4, squash=-0.5),
+    "shock": dict(fa=(135.0, 25.0), ba=(-135.0, -25.0), brows=1.0, mouth="scream", eyes=1.4, squash=-0.5),
     "gasp": dict(fa=(60.0, 125.0), brows=1.0, mouth="o", eyes=1.35),
-    "scared": dict(fa=(40.0, 120.0), ba=(-40.0, -120.0), brows=1.0, mouth="frown", eyes=1.3, squash=0.4),
+    "scared": dict(fa=(40.0, 120.0), ba=(-40.0, -120.0), brows=1.0, worry=1.0, mouth="nervous", eyes=1.3, squash=0.4),
+    "scream": dict(fa=(40.0, 120.0), ba=(-40.0, -120.0), brows=1.0, worry=1.0, mouth="scream", eyes=1.45, squash=-0.3),
     "shrug": dict(fa=(40.0, 110.0), ba=(-40.0, -110.0), brows=-0.3, mouth="flat"),
-    "cheer": dict(fa=(150.0, 10.0), ba=(-150.0, -10.0), brows=0.6, mouth="open", squash=-0.4),
-    "sad": dict(head=10, look=(0.2, 0.7), brows=-0.8, mouth="frown"),
-    "think": dict(fa=(35.0, 140.0), head=8, look=(0.5, -0.6), brows=0.3, mouth="flat"),
-    "angry": dict(brows=-1.0, mouth="frown", fa=(20.0, 60.0), ba=(-20.0, -60.0)),
-    "wave": dict(fa=(140.0, 30.0), mouth="open", brows=0.4),
+    "cheer": dict(fa=(150.0, 10.0), ba=(-150.0, -10.0), brows=0.6, mouth="open", squash=-0.4, hf="fist", hb="fist"),
+    "sad": dict(head=10, look=(0.2, 0.7), brows=-0.2, worry=1.0, mouth="frown"),
+    "think": dict(fa=(35.0, 140.0), head=8, look=(0.5, -0.6), brows=0.3, mouth="flat", hf="fist"),
+    "angry": dict(brows=-1.0, mouth="frown", fa=(20.0, 60.0), ba=(-20.0, -60.0), hf="fist", hb="fist"),
+    "wave": dict(fa=(140.0, 30.0), mouth="open", brows=0.4, hf="wave"),
     "facepalm": dict(fa=(40.0, 150.0), head=12, brows=-0.6, mouth="frown"),
+    "thumbs_up": dict(fa=(60.0, 90.0), mouth="grin", brows=0.4, hf="thumb"),
+    "nervous": dict(fa=(30.0, 110.0), ba=(-30.0, -110.0), worry=0.8, mouth="nervous", look=(-0.6, 0.1), hf="grip", hb="grip"),
+    "grin": dict(mouth="grin", brows=0.5, fa=(20.0, 20.0)),
+    "peace": dict(fa=(130.0, 20.0), mouth="grin", brows=0.5, hf="peace"),
 }
 DEFAULT_CAST = {
+    "M": dict(rig="milo"),   # Milo, the channel's protagonist: everything happens to him
     "A": dict(sweater="e3a33b", skin=SKINS[0], hair="cap"),
     "B": dict(sweater="4f9fd6", skin=SKINS[2], hair="bun", hair_color="3b2a20"),
     "C": dict(sweater="d9566b", skin=SKINS[1], hair="spiky", hair_color="5a3a22", pants="3a3550"),
@@ -427,6 +434,13 @@ DEFAULT_CAST = {
     "E": dict(sweater="9b7ad9", skin=SKINS[1], hair="long", hair_color="6b3a1e"),
     "F": dict(sweater="ff8a5c", skin=SKINS[2], hair="cap", hair_color="111111"),
 }
+
+
+def draw_actor(c, x, y, s, p, t, look, lit=1.0, facing=1, seed=0):
+    if look.get("rig") == "milo":
+        draw_milo(c, x, y, s, p, t, lit=lit, facing=facing, seed=seed)
+    else:
+        draw_person(c, x, y, s, p, t, look, lit=lit, facing=facing, seed=seed)
 
 
 def actor_track(a, t0, t1):
@@ -669,8 +683,8 @@ def render_scene(c, plan, i, t, st):
             if abs(p["fa"][0] - 140) < 20:
                 p["fa"] = (p["fa"][0], p["fa"][1] + 25 * math.sin(t * 9))
         look = plan.cast.get(a.get("id", "A"), DEFAULT_CAST["A"])
-        draw_person(c, p["x"], ground + a.get("dy", 0), a.get("scale", 1.35), p, t, look,
-                    lit=1 - 0.45 * dark, facing=facing, seed=sum(map(ord, a.get("id", "A"))) % 7)
+        draw_actor(c, p["x"], ground + a.get("dy", 0), a.get("scale", 1.35), p, t, look,
+                   lit=1 - 0.45 * dark, facing=facing, seed=sum(map(ord, a.get("id", "A"))) % 7)
     c.restore()
     if dark:
         c.set_source_rgba(0.02, 0.03, 0.1, 0.45 * dark); c.paint()
@@ -972,7 +986,7 @@ def make_thumbnail(spec, path):
     expr = ACTIONS.get(th.get("expression", "gasp"), ACTIONS["gasp"])
     p = pose(**dict(expr, look=(0.6, -1), eyes=1.6, brows=1.0))
     who = spec.get("cast", {}).get(th.get("actor", "A"), DEFAULT_CAST.get(th.get("actor", "A"), DEFAULT_CAST["A"]))
-    draw_person(c, 1620, 1330, 2.7, p, 0.5, who, facing=-1, seed=1)
+    draw_actor(c, 1620, 1330, 2.7, p, 0.5, who, facing=-1, seed=1)
     outlined_text(c, th.get("line1", "").upper(), 70, 190, 150, (1, 1, 1, 1))
     outlined_text(c, th.get("line2", "").upper(), 70, 360, 170, hexc("ffd23f"))
     vignette(c, 0.35)
