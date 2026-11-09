@@ -6,7 +6,7 @@ on:
   workflow_dispatch:        # "Run workflow" button for manual runs
   push:                     # also run right after a code change
     branches: [main]
-    paths: ["bot.py", "explainer.py", "stickman.py", "longform.py", "milo.py", "pilot.py", "requirements.txt", ".github/workflows/shorts.yml"]
+    paths: ["bot.py", "explainer.py", "stickman.py", "longform.py", "milo.py", "pilot.py", "requirements.txt", ".github/workflows/shorts.yml", "run_shorts.txt"]
 
 concurrency:
   group: shorts
