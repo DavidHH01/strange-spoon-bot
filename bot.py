@@ -291,6 +291,12 @@ def build_stickman(short, work, fake_voice=False):
 
 
 def build_video(short, clip_paths, workdir, out_path, fake_voice=False, music=None):
+    if short.get("format") == "milo":  # Milo cartoon Short, drawn by the long-form engine in 9:16
+        import shutil
+        import longform
+        final, secs = longform.build_short(short, Path(workdir) / "milo", music=music)
+        shutil.copy(final, out_path)
+        return secs
     work = Path(workdir)
     if short.get("scenes"):
         joined, voice, words = build_stickman(short, work, fake_voice)

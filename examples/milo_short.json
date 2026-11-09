@@ -1,0 +1,18 @@
+{"format":"milo","title":"What if you were as strong as an ant? 🐜","description":"Ants can lift about 50 times their own body weight. Here's what that would mean for Milo.","tags":["what if","ants","science","facts","shorts"],
+ "scenes":[
+  {"say":"What if you were as strong as an ant?","set":"street","time":"day","camera":"push_in",
+   "actors":[{"id":"M","x":0.5,"act":"think","scale":1.5}],
+   "props":[{"emoji":"🐜","x":0.6,"y":0.42,"size":0.12,"at":0.3}]},
+  {"say":"Ants can lift about fifty times their own weight.","set":"street","time":"day","camera":"static",
+   "actors":[{"id":"M","x":0.5,"act":"idle","scale":1.5,"do":[{"at":0.4,"act":"point_up"}]}],
+   "overlays":[{"type":"pill","title":"Ant strength","value":"50x its weight","at":0.3}]},
+  {"say":"For Milo, that means lifting a whole car.","set":"street","time":"day","camera":"drift",
+   "actors":[{"id":"M","x":0.5,"act":"cheer","scale":1.5}],
+   "props":[{"emoji":"🚗","x":0.5,"y":0.42,"size":0.22,"at":0.25,"float":true}]},
+  {"say":"With one hand. Before breakfast.","set":"room","time":"day","camera":"push_in",
+   "actors":[{"id":"M","x":0.5,"act":"thumbs_up","scale":1.5}],
+   "props":[{"emoji":"🥞","x":0.62,"y":0.6,"size":0.1,"at":0.4}]},
+  {"say":"But there's a catch. Muscles don't scale up. At human size, ant strength would crush your own bones.","set":"lab","time":"day","camera":"push_in",
+   "actors":[{"id":"M","x":0.5,"act":"idle","scale":1.5,"do":[{"at":0.35,"act":"nervous"},{"at":0.75,"act":"scream"}]}],
+   "effects":[{"type":"shake","at":0.8}]}
+ ]}

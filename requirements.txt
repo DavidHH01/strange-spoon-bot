@@ -4,3 +4,5 @@ google-auth>=2.35
 cairocffi>=1.7
 cairosvg>=2.7
 numpy>=1.26
+scipy>=1.11
+pillow>=10

@@ -51,6 +51,17 @@ SKY = {"day": ("6fb6ea", "bfe3f7", "f5e9cf"), "sunset": ("3b3a7a", "e0768a", "ff
        "night": ("10143a", "2e2a62", "5a3f7a")}
 
 
+# Shorts: the same world rendered into a 1080x1920 frame. The 16:9 world is scaled by VS and the
+# frame shows a VIEW_W-wide column of it around the camera centre.
+SW, SH = 1080, 1920
+VS = SH / H
+MODE = {"vertical": False}
+
+
+def view_w():
+    return SW / VS if MODE["vertical"] else W
+
+
 # ============================================================ set library
 def sky(c, time, t, stars=True, x0=-700, y0=-700, w=W + 1400, h=1900):
     top, midc, hor = SKY[time]
@@ -559,13 +570,13 @@ class Plan:
         self.spec = spec
         self.scenes = spec["scenes"]
         self.cast = dict(DEFAULT_CAST); self.cast.update(spec.get("cast", {}))
-        t = 0.8
+        t = 0.15 if MODE["vertical"] else 0.8
         self.s, self.e, self.end = [], [], []
         for sc, d in zip(self.scenes, durs):
             self.s.append(t); self.e.append(t + d)
-            t += d + float(sc.get("pause", 0.35))
+            t += d + float(sc.get("pause", 0.12 if MODE["vertical"] else 0.35))
             self.end.append(t)
-        self.total = t + 1.2
+        self.total = t + (0.5 if MODE["vertical"] else 1.2)
         self.sets = {}
         self.tracks = []
         for i, sc in enumerate(self.scenes):
@@ -591,7 +602,7 @@ class Plan:
 def cam_for(sc, u, focus):
     z, x, y = _cam(sc, u, focus)
     z = max(1.02, z)
-    hw, hh = W / 2 / z, H / 2 / z
+    hw, hh = view_w() / 2 / z, H / 2 / z
     return z, clamp(x, hw, W - hw), clamp(y, hh, H - hh)
 
 
@@ -619,7 +630,14 @@ def render_scene(c, plan, i, t, st):
     u = clamp((t - s0 + 0.4) / (s1 - s0 + 0.8))
     name = sc["_set"].name
     focus = sc.get("focus")
-    focus = (focus[0] * W, focus[1] * H) if focus else ((860, 520) if name == "space" else (W / 2, H / 2))
+    if focus:
+        focus = (focus[0] * W, focus[1] * H)
+    elif MODE["vertical"] and sc.get("_tracks"):
+        # Shorts follow the protagonist (first actor), framed from the knees up a little
+        a0, tr0 = sc["_tracks"][0]
+        focus = (tr0.at(t)["x"], GROUND.get(name, 900) - 170)
+    else:
+        focus = (860, 520) if name == "space" else (W / 2, H / 2)
     zoom, cx, cy = cam_for(sc, u, focus)
     st = dict(st)
     # effects that change state over time
@@ -688,7 +706,17 @@ def render_scene(c, plan, i, t, st):
     c.restore()
     if dark:
         c.set_source_rgba(0.02, 0.03, 0.1, 0.45 * dark); c.paint()
-    # overlays (screen space)
+    if not MODE["vertical"]:
+        draw_overlays(c, plan, i, t)
+    for fx in sc.get("effects", []):
+        at = plan.frac(i, fx.get("at", 0.5))
+        if fx["type"] == "flash" and at < t < at + 0.8:
+            c.set_source_rgba(1, 1, 1, 0.85 * (1 - (t - at) / 0.8)); c.paint()
+
+
+def draw_overlays(c, plan, i, t):
+    sc = plan.scenes[i]
+    s1 = plan.end[i]
     for ov in sc.get("overlays", []):
         at = plan.frac(i, ov.get("at", 0.2))
         until = plan.frac(i, ov["until"]) if ov.get("until") is not None else s1 - 0.2
@@ -708,10 +736,55 @@ def render_scene(c, plan, i, t, st):
             bars(c, ov.get("title", ""), ov.get("items", []), k)
         elif typ == "source":
             caption(c, ov.get("text", "") if k > 0.5 else "")
-    for fx in sc.get("effects", []):
-        at = plan.frac(i, fx.get("at", 0.5))
-        if fx["type"] == "flash" and at < t < at + 0.8:
-            c.set_source_rgba(1, 1, 1, 0.85 * (1 - (t - at) / 0.8)); c.paint()
+
+
+def word_times(plan):
+    """Approximate per-word timing inside each scene's narration (weighted by word length)."""
+    out = []
+    for i, sc in enumerate(plan.scenes):
+        words = sc["say"].split()
+        wts = [len(w) + 2 for w in words]
+        tot = sum(wts) or 1
+        t = plan.s[i]
+        span = plan.e[i] - plan.s[i]
+        for w, k in zip(words, wts):
+            d = span * k / tot
+            out.append((i, w, t, t + d)); t += d
+    return out
+
+
+def short_captions(c, plan, t):
+    """Big word-by-word captions for Shorts: groups of up to 3 words, the spoken word in yellow."""
+    wt = plan._words
+    cur = next((j for j, (_, _, a, b) in enumerate(wt) if a <= t < b), None)
+    if cur is None:
+        return
+    i = wt[cur][0]
+    same = [j for j, w in enumerate(wt) if w[0] == i]
+    pos = same.index(cur)
+    g0 = (pos // 3) * 3
+    group = same[g0:g0 + 3]
+    c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    size = 84
+    c.set_font_size(size)
+    txts = [wt[j][1].upper() for j in group]
+    space = c.text_extents(" ")[4]
+    widths = [c.text_extents(x)[4] for x in txts]
+    total = sum(widths) + space * (len(txts) - 1)
+    if total > SW - 100:
+        size = size * (SW - 100) / total; c.set_font_size(size)
+        widths = [c.text_extents(x)[4] for x in txts]; space = c.text_extents(" ")[4]
+        total = sum(widths) + space * (len(txts) - 1)
+    pop = back_out(clamp((t - wt[group[0]][2]) / 0.15))
+    c.save(); c.translate(SW / 2, 1490); c.scale(pop, pop)
+    x = -total / 2
+    for j, txt, w in zip(group, txts, widths):
+        c.new_path(); c.move_to(x, 0); c.text_path(txt)
+        c.set_source_rgba(0.04, 0.04, 0.1, 1); c.set_line_width(16); c.set_line_join(cairo.LINE_JOIN_ROUND)
+        c.stroke_preserve()
+        c.set_source_rgba(*(hexc("ffd23f") if j == cur else (1, 1, 1, 1))); c.fill()
+        x += w + space
+    c.restore()
 
 
 _emoji_cache = {}
@@ -731,9 +804,13 @@ def same_set(a, b):
 
 
 def render(plan, out_mp4, limit=None):
-    surf = surface(); c = cairo.Context(surf)
+    vert = MODE["vertical"]
+    fw, fh = (SW, SH) if vert else (W, H)
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, fw, fh); c = cairo.Context(surf)
+    if vert:
+        plan._words = word_times(plan)
     ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra",
-                           "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "medium",
+                           "-s", f"{fw}x{fh}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "medium",
                            "-crf", "19", "-pix_fmt", "yuv420p", str(out_mp4)], stdin=subprocess.PIPE)
     total = min(plan.total, limit) if limit else plan.total
     n = int(math.ceil(total * FPS))
@@ -743,6 +820,8 @@ def render(plan, out_mp4, limit=None):
         c.set_operator(cairo.OPERATOR_OVER)
         i = plan.scene_at(t)
         st = {}
+        if vert:  # the 16:9 world, scaled up, centred column
+            c.save(); c.scale(VS, VS); c.translate(-(W - view_w()) / 2, 0)
         if i > 0 and transition_needed(plan.scenes[i - 1], plan.scenes[i]) and t < plan.end[i - 1] + 0.2:
             k = ease_io((t - plan.end[i - 1] + 0.2) / 0.4)
             c.push_group(); render_scene(c, plan, i - 1, t, st); c.pop_group_to_source(); c.paint()
@@ -758,11 +837,22 @@ def render(plan, out_mp4, limit=None):
             render_scene(c, plan, i + 1, t, st); c.pop_group_to_source(); c.paint_with_alpha(k)
         else:
             render_scene(c, plan, i, t, st)
-        vignette(c, 0.4)
-        if t < 0.8:
-            c.set_source_rgba(0, 0, 0, 1 - t / 0.8); c.paint()
-        if t > plan.total - 1.2:
-            c.set_source_rgba(0, 0, 0, clamp((t - (plan.total - 1.2)) / 1.2)); c.paint()
+        if vert:
+            c.restore()
+            c.save(); c.translate(SW / 2, 170); c.scale(0.98, 0.98); c.translate(-W / 2, 0)
+            draw_overlays(c, plan, i, t)
+            c.restore()
+            g = cairo.LinearGradient(0, 0, 0, SH)  # soft top/bottom shade so captions and UI read
+            g.add_color_stop_rgba(0, 0, 0, 0, 0.25); g.add_color_stop_rgba(0.2, 0, 0, 0, 0)
+            g.add_color_stop_rgba(0.8, 0, 0, 0, 0); g.add_color_stop_rgba(1, 0, 0, 0, 0.3)
+            c.set_source(g); c.paint()
+            short_captions(c, plan, t)
+        else:
+            vignette(c, 0.4)
+            if t < 0.8:
+                c.set_source_rgba(0, 0, 0, 1 - t / 0.8); c.paint()
+            if t > plan.total - 1.2:
+                c.set_source_rgba(0, 0, 0, clamp((t - (plan.total - 1.2)) / 1.2)); c.paint()
         surf.flush()
         ff.stdin.write(bytes(surf.get_data()))
         if f % (FPS * 30) == 0:
@@ -945,11 +1035,13 @@ def mix_audio(plan, clips, work, music):
     write_wav(work / "sfx.wav", sfx_track(plan) * 0.3)
     import bot
     gap = bot.MUSIC_GAP
+    fade = (f"afade=t=in:d=0.3,afade=t=out:st={plan.total - 1:.2f}:d=1[mu];" if MODE["vertical"] else
+            f"afade=t=in:d=2,afade=t=out:st={plan.total - 3:.2f}:d=3[mu];")
     af = ("[1:a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=80,equalizer=f=3500:t=q:w=1:g=3,"
           "acompressor=threshold=0.08:ratio=4:attack=5:release=120:makeup=2,loudnorm=I=-16:TP=-1.5:LRA=7,"
           "aresample=48000,asplit=2[vo1][vo2];"
           f"[2:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I={-16 - gap}:TP=-8:LRA=7,aresample=48000,"
-          f"afade=t=in:d=2,afade=t=out:st={plan.total - 3:.2f}:d=3[mu];"
+          + fade +
           "[mu][vo2]sidechaincompress=threshold=0.03:ratio=6:attack=30:release=400[mud];"
           "[3:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.45[fx];"
           "[vo1][mud][fx]amix=inputs=3:duration=first:normalize=0,volume=2dB,alimiter=limit=0.95[a]")
@@ -1019,6 +1111,37 @@ def build(spec, work, music=None, local=False, limit=None):
                     "-map", "0:v", "-map", "[a]", "-t", f"{total:.2f}", "-c:v", "copy", "-c:a", "aac",
                     "-b:a", "192k", "-movflags", "+faststart", str(final)], check=True)
     return final, thumb, plan
+
+
+def build_short(spec, work, music=None, local=False):
+    """A Milo Short (format "milo"): same scenes/actors/props as long.json, rendered 1080x1920
+    with big captions. Returns (final_mp4, seconds)."""
+    MODE["vertical"] = True
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+        durs, clips = voices(spec, work, local)
+        plan = Plan(spec, durs)
+        print(f"short: {len(spec['scenes'])} scenes, {plan.total:.1f}s")
+        video = work / "video.mp4"
+        render(plan, video)
+        final = work / "final.mp4"
+        if local or music is None:
+            write_wav(work / "sfx.wav", sfx_track(plan) * 0.3)
+            if local:
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-i", str(work / "sfx.wav"),
+                                "-c:v", "copy", "-c:a", "aac", "-shortest", str(final)], check=True)
+                return final, plan.total
+        if music is None:  # no music available: voice + sfx only
+            music = work / "silence.wav"
+            write_wav(music, np.zeros(SR * 2, np.float32))
+        voice, af = mix_audio(plan, clips, work, music)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-i", str(voice),
+                        "-stream_loop", "-1", "-i", str(music), "-i", str(work / "sfx.wav"), "-filter_complex", af,
+                        "-map", "0:v", "-map", "[a]", "-t", f"{plan.total:.2f}", "-c:v", "copy", "-c:a", "aac",
+                        "-b:a", "192k", "-movflags", "+faststart", str(final)], check=True)
+        return final, plan.total
+    finally:
+        MODE["vertical"] = False
 
 
 def process_drive():
@@ -1092,7 +1215,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--local", nargs=2, metavar=("LONG_JSON", "OUT_DIR"))
     ap.add_argument("--seconds", type=float, help="render only the first N seconds (tests)")
+    ap.add_argument("--short", nargs=2, metavar=("SHORT_JSON", "OUT_DIR"), help="render a Milo Short locally")
     a = ap.parse_args()
+    if a.short:
+        spec = json.loads(Path(a.short[0]).read_text(encoding="utf-8"))
+        print("wrote", build_short(spec, Path(a.short[1]), local=True))
+        return
     if a.local:
         spec = json.loads(Path(a.local[0]).read_text(encoding="utf-8"))
         final, thumb, plan = build(spec, Path(a.local[1]), local=True, limit=a.seconds)
