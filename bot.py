@@ -630,6 +630,11 @@ def process_drive():
                         from googleapiclient.http import MediaFileUpload
                         drive.files().create(body={"name": "video.mp4", "parents": [folder["id"]]},
                                              media_body=MediaFileUpload(str(out), mimetype="video/mp4")).execute()
+                        sheet = tmp / "preview.jpg"  # 8 frames side by side, for a quick look
+                        run(["ffmpeg", "-y", "-i", str(out), "-vf",
+                             f"fps=8/{max(secs, 1):.2f},scale=270:-1,tile=4x2", "-frames:v", "1", "-q:v", "4", str(sheet)])
+                        drive.files().create(body={"name": "preview.jpg", "parents": [folder["id"]]},
+                                             media_body=MediaFileUpload(str(sheet), mimetype="image/jpeg")).execute()
                     except Exception as e:
                         print(f"[{folder['name']}] could not copy the video to Drive: {e}")
                 drive_write_text(drive, folder["id"], "published.txt",
