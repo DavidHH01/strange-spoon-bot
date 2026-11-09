@@ -622,14 +622,21 @@ def process_drive():
                 secs = build_video(short, local, tmp, out, music=music)
                 print(f"[{folder['name']}] video ready ({secs:.1f}s), uploading...")
                 vid, at = youtube_upload(youtube, out, short)
-                if youtube_thumbnail(youtube, vid, make_thumbnail(out, tmp / "thumb.jpg")):
+                card = tmp / "milo" / "thumb.jpg"  # Milo Shorts draw their own hook card
+                if youtube_thumbnail(youtube, vid, card if card.exists() else make_thumbnail(out, tmp / "thumb.jpg")):
                     print(f"[{folder['name']}] thumbnail set")
                 url = f"https://youtube.com/shorts/{vid}"
                 if short.get("format") == "milo":  # keep a copy in Drive to review before it goes live
                     try:
                         from googleapiclient.http import MediaFileUpload
+                        for f in files:
+                            if f["name"] in ("video.mp4", "preview.jpg", "thumbnail.jpg"):
+                                drive.files().delete(fileId=f["id"]).execute()
                         drive.files().create(body={"name": "video.mp4", "parents": [folder["id"]]},
                                              media_body=MediaFileUpload(str(out), mimetype="video/mp4")).execute()
+                        if card.exists():
+                            drive.files().create(body={"name": "thumbnail.jpg", "parents": [folder["id"]]},
+                                                 media_body=MediaFileUpload(str(card), mimetype="image/jpeg")).execute()
                         sheet = tmp / "preview.jpg"  # 8 frames side by side, for a quick look
                         run(["ffmpeg", "-y", "-i", str(out), "-vf",
                              f"fps=8/{max(secs, 1):.2f},scale=270:-1,tile=4x2", "-frames:v", "1", "-q:v", "4", str(sheet)])

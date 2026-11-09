@@ -570,7 +570,7 @@ class Plan:
         self.spec = spec
         self.scenes = spec["scenes"]
         self.cast = dict(DEFAULT_CAST); self.cast.update(spec.get("cast", {}))
-        t = 0.15 if MODE["vertical"] else 0.8
+        t = THUMB_T + 0.1 if MODE["vertical"] else 0.8
         self.s, self.e, self.end = [], [], []
         for sc, d in zip(self.scenes, durs):
             self.s.append(t); self.e.append(t + d)
@@ -820,6 +820,10 @@ def render(plan, out_mp4, limit=None):
         c.set_operator(cairo.OPERATOR_OVER)
         i = plan.scene_at(t)
         st = {}
+        if vert and t < THUMB_T and getattr(plan, "_thumb", None) is not None:
+            c.set_source_surface(plan._thumb, 0, 0); c.paint()
+            surf.flush(); ff.stdin.write(bytes(surf.get_data()))
+            continue
         if vert:  # the 16:9 world, scaled up, centred column
             c.save(); c.scale(VS, VS); c.translate(-(W - view_w()) / 2, 0)
         if i > 0 and transition_needed(plan.scenes[i - 1], plan.scenes[i]) and t < plan.end[i - 1] + 0.2:
@@ -1113,6 +1117,93 @@ def build(spec, work, music=None, local=False, limit=None):
     return final, thumb, plan
 
 
+THUMB_T = 0.3   # Shorts open on the thumbnail card for this long, so YouTube's frame picker finds it too
+
+
+def _short_hook_lines(spec):
+    th = spec.get("thumbnail") or {}
+    if th.get("line1"):
+        return [th["line1"].upper()] + ([th["line2"].upper()] if th.get("line2") else [])
+    import re
+    t = re.sub(r"[^\w\s',.!?%-]", "", spec.get("title", "")).strip().upper()
+    words, lines, cur = t.split(), [], ""
+    for w in words:
+        if len(cur) + len(w) + 1 > 13 and cur:
+            lines.append(cur); cur = w
+        else:
+            cur = (cur + " " + w).strip()
+    if cur:
+        lines.append(cur)
+    return lines[:4]
+
+
+def _short_subject_emoji(spec):
+    th = spec.get("thumbnail") or {}
+    if th.get("emoji"):
+        return th["emoji"]
+    for sc in spec.get("scenes", []):
+        for pr in sc.get("props", []):
+            if pr.get("emoji") and pr["emoji"] not in ("✨", "💡", "❓", "❗"):
+                return pr["emoji"]
+    return None
+
+
+def short_thumbnail(spec, plan):
+    """Vertical hook card: scene-1 set, huge subject emoji, Milo reacting big, bold 2-4 line hook."""
+    th = spec.get("thumbnail") or {}
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, SW, SH); c = cairo.Context(surf)
+    sc0 = next((sc for sc in plan.scenes if sc["_set"].name not in ("space", "underwater")), plan.scenes[0])
+    c.save(); c.scale(VS, VS); c.translate(-(W - view_w()) / 2, 0)
+    sc0["_set"].draw(c, 2.0, {}, 1.12, W / 2, H / 2 - 40)
+    c.restore()
+    c.set_source_rgba(0.02, 0.03, 0.12, 0.35); c.paint()
+    g = cairo.RadialGradient(SW / 2, 900, 50, SW / 2, 900, 700)
+    g.add_color_stop_rgba(0, 1, 0.92, 0.55, 0.55); g.add_color_stop_rgba(1, 1, 0.9, 0.5, 0)
+    c.set_source(g); c.paint()
+    em = _short_subject_emoji(spec)
+    if em:
+        img = P_emoji(em, 430)
+        if img is not None:
+            from stickman import draw_image
+            draw_image(c, img, SW / 2 + 150, 860, 1.0, 0.08)
+    expr = ACTIONS.get(th.get("expression", "shock"), ACTIONS["shock"])
+    p = pose(**dict(expr, look=(0.7, -0.8), eyes=1.55, brows=1.0))
+    if "mouth" not in th:
+        p["mouth"] = "scream" if th.get("expression", "shock") in ("shock", "scream", "scared") else p.get("mouth", "open")
+    draw_milo(c, SW / 2 - 170, SH + 330, 3.6, p, 0.5, facing=1, seed=1)
+    lines = _short_hook_lines(spec)
+    c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    size = 150 if len(lines) <= 2 else 118
+    y = 250
+    for k, ln in enumerate(lines):
+        c.set_font_size(size)
+        tw = c.text_extents(ln)[4]
+        sz = size * min(1.0, (SW - 90) / max(tw, 1))
+        c.set_font_size(sz); tw = c.text_extents(ln)[4]
+        c.save(); c.translate(SW / 2 - tw / 2, y); c.rotate(-0.03)
+        c.new_path(); c.move_to(8, 10); c.text_path(ln); c.set_source_rgba(0, 0, 0, 0.5); c.fill()
+        c.new_path(); c.move_to(0, 0); c.text_path(ln)
+        c.set_source_rgba(0.05, 0.05, 0.12, 1); c.set_line_width(22); c.set_line_join(cairo.LINE_JOIN_ROUND)
+        c.stroke_preserve()
+        last = k == len(lines) - 1
+        c.set_source_rgba(*(hexc("ffd23f") if last else (1, 1, 1, 1))); c.fill()
+        c.restore()
+        y += sz * 1.08
+    surf.flush()
+    return surf
+
+
+def save_jpg(surf, path, size=None):
+    from PIL import Image
+    w, h = surf.get_width(), surf.get_height()
+    buf = np.ndarray((h, w, 4), np.uint8, surf.get_data())
+    im = Image.fromarray(buf[:, :, [2, 1, 0]].copy(), "RGB")
+    if size:
+        im = im.resize(size, Image.LANCZOS)
+    im.save(path, quality=92)
+    return path
+
+
 def build_short(spec, work, music=None, local=False):
     """A Milo Short (format "milo"): same scenes/actors/props as long.json, rendered 1080x1920
     with big captions. Returns (final_mp4, seconds)."""
@@ -1122,6 +1213,8 @@ def build_short(spec, work, music=None, local=False):
         durs, clips = voices(spec, work, local)
         plan = Plan(spec, durs)
         print(f"short: {len(spec['scenes'])} scenes, {plan.total:.1f}s")
+        plan._thumb = short_thumbnail(spec, plan)
+        save_jpg(plan._thumb, work / "thumb.jpg")
         video = work / "video.mp4"
         render(plan, video)
         final = work / "final.mp4"
