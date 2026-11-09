@@ -1134,7 +1134,7 @@ def _short_hook_lines(spec):
             cur = (cur + " " + w).strip()
     if cur:
         lines.append(cur)
-    return lines[:4]
+    return lines
 
 
 def _short_subject_emoji(spec):
@@ -1173,7 +1173,7 @@ def short_thumbnail(spec, plan):
     draw_milo(c, SW / 2 - 170, SH + 330, 3.6, p, 0.5, facing=1, seed=1)
     lines = _short_hook_lines(spec)
     c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-    size = 150 if len(lines) <= 2 else 118
+    size = 150 if len(lines) <= 2 else (118 if len(lines) <= 4 else 96)
     y = 250
     for k, ln in enumerate(lines):
         c.set_font_size(size)

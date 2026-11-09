@@ -586,6 +586,10 @@ def process_drive():
             try:
                 drive_download(drive, spec, tmp / "short.json")
                 short = load_short((tmp / "short.json").read_text(encoding="utf-8"))
+                tfile = next((f for f in files if f["name"].lower() == "thumb.json"), None)
+                if tfile:  # thumbnail text/emoji override added after the script was written
+                    drive_download(drive, tfile, tmp / "thumb.json")
+                    short["thumbnail"] = json.loads((tmp / "thumb.json").read_text(encoding="utf-8"))
                 need = int(short["clips"])
                 if short.get("scenes"):
                     clips, need = [], -1  # animated in code: nothing to wait for
