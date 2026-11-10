@@ -4,8 +4,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PIL import Image
 import illustrate, bot
 
-DESCS = ["a jellyfish", "a platypus", "a giant red ant", "a neutron star glowing", "a blue whale",
-         "a pineapple wearing a tiny crown", "a human skeleton waving", "a cheetah running fast"]
+DESCS = ["a cute jellyfish", "a pistol shrimp snapping its giant claw", "a blue whale", "a glowing neutron star",
+         "a giant red chili pepper with flames", "a mosquito", "the planet Jupiter", "a cheetah running fast"]
 paths = [illustrate.illustration_png(d) for d in DESCS]
 tiles = []
 for bg in ((40, 60, 120), (235, 225, 200)):
@@ -21,4 +21,8 @@ drive, _ = bot.google_services()
 from googleapiclient.http import MediaFileUpload
 drive.files().create(body={"name": "ill_test.jpg", "parents": [os.environ["DRIVE_FOLDER_ID"]]},
                      media_body=MediaFileUpload("ill_test.jpg", mimetype="image/jpeg")).execute()
+for d, p in zip(DESCS, paths):
+    if p:
+        drive.files().create(body={"name": "ill_" + d.replace(" ", "_")[:40] + ".png", "parents": [os.environ["DRIVE_FOLDER_ID"]]},
+                             media_body=MediaFileUpload(p, mimetype="image/png")).execute()
 print("ok", [bool(p) for p in paths])
