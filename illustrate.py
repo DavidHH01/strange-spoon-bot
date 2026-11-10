@@ -56,11 +56,19 @@ def cut_out(rgb):
     bg = np.isin(lab, list(border))
     fg = ~bg
     fg = ndimage.binary_opening(fg, iterations=1)
-    lab2, n = ndimage.label(fg)  # drop specks: keep components bigger than 1% of the largest
+    lab2, n = ndimage.label(fg)  # drop specks and the flat "ground shadow" ellipses the model likes to add
     if n > 1:
         sizes = ndimage.sum(fg, lab2, range(1, n + 1))
-        keep = np.isin(lab2, [i + 1 for i, s in enumerate(sizes) if s > 0.01 * sizes.max()])
-        fg = keep
+        objs = ndimage.find_objects(lab2)
+        big = int(np.argmax(sizes))
+        main_bottom = objs[big][0].stop
+        keep_ids = []
+        for i, (sz, sl) in enumerate(zip(sizes, objs)):
+            h, w = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
+            flat_below = h < 0.3 * w and sl[0].start > main_bottom - 0.15 * (objs[big][0].stop - objs[big][0].start)
+            if i == big or (sz > 0.01 * sizes.max() and not flat_below):
+                keep_ids.append(i + 1)
+        fg = np.isin(lab2, keep_ids)
     fg = ndimage.binary_fill_holes(fg) | (fg & ~bg)
     alpha = ndimage.gaussian_filter(fg.astype(np.float32), 0.8)
     out = np.dstack([rgb, (alpha * 255).clip(0, 255).astype(np.uint8)])
