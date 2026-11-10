@@ -34,7 +34,7 @@ def _fetch(desc, seed):
     acct, tok = os.environ.get("CF_ACCOUNT_ID"), os.environ.get("CF_API_TOKEN")
     if not (acct and tok):
         raise RuntimeError("no CF_ACCOUNT_ID / CF_API_TOKEN")
-    body = json.dumps({"prompt": f"{desc.strip()}, {STYLE}", "steps": 6}).encode()
+    body = json.dumps({"prompt": f"{desc.strip()}, {STYLE}", "steps": 8}).encode()
     req = urllib.request.Request(
         f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/@cf/black-forest-labs/flux-1-schnell",
         data=body, headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
