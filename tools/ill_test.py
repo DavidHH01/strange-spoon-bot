@@ -4,7 +4,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PIL import Image
 import illustrate, bot
 
-DESCS = ["a cute jellyfish", "a pistol shrimp snapping its giant claw", "a blue whale", "a glowing neutron star",
+DESCS = ["a cute jellyfish",  #
+         "a pistol shrimp snapping its giant claw", "a blue whale", "a glowing neutron star",
          "a giant red chili pepper with flames", "a mosquito", "the planet Jupiter", "a cheetah running fast"]
 paths = [illustrate.illustration_png(d) for d in DESCS]
 tiles = []

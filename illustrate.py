@@ -7,6 +7,7 @@ import io
 import os
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 
 import numpy as np
@@ -37,8 +38,11 @@ def _fetch(desc, seed):
     req = urllib.request.Request(
         f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/@cf/black-forest-labs/flux-1-schnell",
         data=body, headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        res = json.loads(r.read())
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            res = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"HTTP {e.code}: {e.read()[:300]!r}")
     return base64.b64decode(res["result"]["image"])
 
 
