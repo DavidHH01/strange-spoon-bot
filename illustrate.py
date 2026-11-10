@@ -79,11 +79,63 @@ def cut_out(rgb):
     return out[max(0, ys.min() - pad):ys.max() + pad, max(0, xs.min() - pad):xs.max() + pad]
 
 
+_drive = {}
+
+
+def _drive_lib():
+    """Drive folder "Illustrations" (under the channel root) that keeps every drawing ever made, so the
+    same description is never generated twice. None when Drive is not configured (local tests)."""
+    if "lib" in _drive:
+        return _drive["lib"]
+    _drive["lib"] = None
+    try:
+        if os.environ.get("DRIVE_FOLDER_ID") and os.environ.get("GOOGLE_REFRESH_TOKEN"):
+            import bot
+            drive, _ = bot.google_services()
+            folder = bot.drive_child_folder(drive, os.environ["DRIVE_FOLDER_ID"], "Illustrations")
+            _drive["lib"] = (drive, folder)
+    except Exception as e:
+        print(f"  (illustration library unavailable: {e})")
+    return _drive["lib"]
+
+
+def _from_library(name, path):
+    lib = _drive_lib()
+    if not lib:
+        return False
+    drive, folder = lib
+    try:
+        hits = drive.files().list(q=f"'{folder}' in parents and name = '{name}' and trashed = false",
+                                  fields="files(id,name,mimeType)").execute().get("files", [])
+        if hits:
+            import bot
+            bot.drive_download(drive, hits[0], path)
+            return True
+    except Exception as e:
+        print(f"  (library read failed: {e})")
+    return False
+
+
+def _to_library(name, path, desc):
+    lib = _drive_lib()
+    if not lib:
+        return
+    drive, folder = lib
+    try:
+        from googleapiclient.http import MediaFileUpload
+        drive.files().create(body={"name": name, "parents": [folder], "description": desc[:500]},
+                             media_body=MediaFileUpload(path, mimetype="image/png")).execute()
+    except Exception as e:
+        print(f"  (library write failed: {e})")
+
+
 def illustration_png(desc):
-    """Path of the cut-out PNG for this description (generated once, then cached)."""
+    """Path of the cut-out PNG for this description: from the local cache, else the Drive library,
+    else drawn now (and then stored in both)."""
     os.makedirs(CACHE, exist_ok=True)
-    path = os.path.join(CACHE, _key(desc) + ".png")
-    if os.path.exists(path):
+    name = _key(desc) + ".png"
+    path = os.path.join(CACHE, name)
+    if os.path.exists(path) or _from_library(name, path):
         return path
     from PIL import Image
     last = None
@@ -96,6 +148,7 @@ def illustration_png(desc):
                 raise ValueError("empty cut-out")
             Image.fromarray(rgba, "RGBA").save(path)
             print(f"  (drew '{desc}')")
+            _to_library(name, path, desc)
             return path
         except Exception as e:  # network hiccup or rate limit: wait and retry
             last = e
