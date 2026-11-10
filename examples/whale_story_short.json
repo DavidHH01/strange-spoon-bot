@@ -14,7 +14,7 @@
   "line1": "MILO GOT",
   "line2": "SWALLOWED?!",
   "emoji": "🐋",
-  "draw": "a huge friendly blue whale seen from the front with its enormous mouth wide open, toothless, rows of white baleen plates hanging from the upper jaw",
+  "draw": "side view of a giant blue whale swimming with its huge mouth wide open, the upper jaw lined with a dense curtain of thin white comb-like baleen bristles, a single small eye",
   "expression": "scream"
  },
  "scenes": [
@@ -92,10 +92,10 @@
      "act": "scream",
      "do": [
       {
-       "at": 0.35,
+       "at": 0.3,
        "act": "move_to",
-       "x": 0.5,
-       "y": 0.45,
+       "x": 0.42,
+       "y": 0.46,
        "dur": 0.5,
        "pose": "fall"
       },
@@ -109,11 +109,11 @@
    ],
    "props": [
     {
-     "draw": "a huge friendly blue whale seen from the front with its enormous mouth wide open, toothless, rows of white baleen plates hanging from the upper jaw",
+     "draw": "side view of a giant blue whale swimming with its huge mouth wide open, the upper jaw lined with a dense curtain of thin white comb-like baleen bristles, a single small eye",
      "emoji": "🐋",
-     "x": 0.5,
+     "x": 0.56,
      "y": 0.42,
-     "size": 0.7,
+     "size": 0.75,
      "at": 0.0,
      "float": false,
      "front": false
