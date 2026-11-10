@@ -22,7 +22,8 @@ STYLE = ("cute 2D flat vector cartoon illustration, soft cel shading, bold clean
          "isolated on a plain pure white background, no text, no frame, no ground, no shadow")
 CACHE = os.environ.get("ILL_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "ss_ill")
 _mem = {}
-QUOTA = {"hit": False}  # set when Cloudflare's free daily allowance is used up (resets 00:00 UTC)
+QUOTA = {"hit": False}
+STATS = {"new": 0}  # drawings generated in this run  # set when Cloudflare's free daily allowance is used up (resets 00:00 UTC)
 
 
 def _key(desc):
@@ -197,6 +198,7 @@ def illustration_png(desc):
                 raise ValueError("empty cut-out")
             Image.fromarray(rgba, "RGBA").save(path)
             print(f"  (drew '{desc}')")
+            STATS["new"] += 1
             _to_library(name, path, desc)
             return path
         except Exception as e:  # network hiccup: wait and retry (not when the daily allowance is gone)
@@ -243,6 +245,7 @@ def backdrop(desc):
             data = _fetch(desc, 0, BG_STYLE)
             Image.open(io.BytesIO(data)).convert("RGB").save(path, quality=92)
             print(f"  (painted backdrop '{desc}')")
+            STATS["new"] += 1
             _to_library(name, path, desc)
         except Exception as e:
             print(f"  (could not paint backdrop '{desc}': {e})")

@@ -1,0 +1,37 @@
+name: Pre-draw long videos
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "50 0 * * *"    # 00:50 UTC: after the Shorts run that follows the 00:00 UTC drawing reset
+  push:
+    branches: [main]
+    paths: ["predraw.py", "tools/upgrade_long.py", ".github/workflows/predraw.yml"]
+
+jobs:
+  predraw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency: drawings
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install google-api-python-client google-auth pillow numpy scipy cairocffi
+      - name: Upgrade the Saturday ant video to drawings (one-off, skipped once done)
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+        run: |
+          if [ -f tools/upgrade_once.txt ]; then python tools/upgrade_long.py "$(cat tools/upgrade_once.txt)"; fi
+      - name: Draw what upcoming long videos need
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+        run: python predraw.py
