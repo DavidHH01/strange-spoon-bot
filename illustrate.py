@@ -28,9 +28,8 @@ def _key(desc):
     return hashlib.sha1(desc.strip().lower().encode()).hexdigest()[:16]
 
 
-BG_STYLE = ("2D flat vector cartoon background illustration for a kids animated explainer, detailed environment, "
-            "soft lighting, vibrant colors, clean shapes, empty open space in the middle and lower half where a "
-            "character will stand, no people, no characters, no text, no letters")
+BG_STYLE = ("empty environment only, 2D flat vector cartoon background painting for a kids animated explainer, "
+            "detailed, soft lighting, vibrant colors, clean shapes, wide open empty floor area in the lower middle")
 
 
 def _fetch(desc, seed, style=None):
@@ -193,7 +192,7 @@ def backdrop(desc):
     """A full painted scene (PIL RGB, square) for a story location; cached like the props."""
     from PIL import Image
     os.makedirs(CACHE, exist_ok=True)
-    name = "bg_" + _key(desc) + ".jpg"
+    name = "bg2_" + _key(desc) + ".jpg"
     path = os.path.join(CACHE, name)
     if not (os.path.exists(path) or _from_library(name, path)):
         try:
