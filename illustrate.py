@@ -1,6 +1,7 @@
 """Drawn props for the cartoon engine: an AI illustration of a short description, in the channel's flat
-cartoon style, with its white background removed. Free (Pollinations, no key) and cached on disk.
-Falls back to None so callers can use the emoji instead."""
+cartoon style, with its white background removed, cached on disk.
+Backend: Cloudflare Workers AI, FLUX.1 [schnell], inside the free daily allowance (secrets CF_ACCOUNT_ID and
+CF_API_TOKEN). Without them, or on failure, returns None so callers fall back to the emoji."""
 import hashlib
 import io
 import os
@@ -27,12 +28,18 @@ def _key(desc):
 
 
 def _fetch(desc, seed):
-    prompt = f"{desc.strip()}, {STYLE}"
-    url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) +
-           f"?width=768&height=768&nologo=true&seed={seed}&model=flux")
-    req = urllib.request.Request(url, headers={"User-Agent": "strange-spoon-bot/1.0"})
+    import base64
+    import json
+    acct, tok = os.environ.get("CF_ACCOUNT_ID"), os.environ.get("CF_API_TOKEN")
+    if not (acct and tok):
+        raise RuntimeError("no CF_ACCOUNT_ID / CF_API_TOKEN")
+    body = json.dumps({"prompt": f"{desc.strip()}, {STYLE}", "steps": 6, "seed": seed}).encode()
+    req = urllib.request.Request(
+        f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/@cf/black-forest-labs/flux-1-schnell",
+        data=body, headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=120) as r:
-        return r.read()
+        res = json.loads(r.read())
+    return base64.b64decode(res["result"]["image"])
 
 
 def cut_out(rgb):
@@ -80,7 +87,7 @@ def illustration_png(desc):
             return path
         except Exception as e:  # network hiccup or rate limit: wait and retry
             last = e
-            time.sleep(8 + 10 * attempt)
+            time.sleep(3 + 5 * attempt)
     print(f"  (could not draw '{desc}': {last})")
     return None
 
