@@ -677,7 +677,7 @@ def render_scene(c, plan, i, t, st):
             if t > vt:
                 burst(c, px, py, clamp((t - vt) / 1.0))
                 k *= 1 - back_out(clamp((t - vt) / 0.3), 2)
-        img = P_emoji(pr.get("emoji", "❓"), pr.get("size", 0.14) * H)
+        img = prop_image(pr, pr.get("size", 0.14) * H)
         if img is not None and k > 0.01:
             from stickman import draw_image
             draw_image(c, img, px, py, k, 0.05 * math.sin(t * 1.5 + px))
@@ -788,6 +788,16 @@ def short_captions(c, plan, t):
 
 
 _emoji_cache = {}
+
+
+def prop_image(pr, px):
+    """A drawn illustration when the script describes one ("draw"), otherwise / as fallback the emoji."""
+    if pr.get("draw"):
+        from illustrate import illustration
+        img = illustration(pr["draw"], px * 1.15)
+        if img is not None:
+            return img
+    return P_emoji(pr.get("emoji", "❓"), px)
 
 
 def P_emoji(ch, px):
@@ -1161,8 +1171,8 @@ def short_thumbnail(spec, plan):
     g.add_color_stop_rgba(0, 1, 0.92, 0.55, 0.55); g.add_color_stop_rgba(1, 1, 0.9, 0.5, 0)
     c.set_source(g); c.paint()
     em = _short_subject_emoji(spec)
-    if em:
-        img = P_emoji(em, 430)
+    if em or th.get("draw"):
+        img = prop_image({"emoji": em, "draw": th.get("draw")}, 470)
         if img is not None:
             from stickman import draw_image
             draw_image(c, img, SW / 2 + 150, 860, 1.0, 0.08)
