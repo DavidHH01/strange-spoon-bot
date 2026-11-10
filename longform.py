@@ -678,6 +678,12 @@ def render_scene(c, plan, i, t, st):
                 burst(c, px, py, clamp((t - vt) / 1.0))
                 k *= 1 - back_out(clamp((t - vt) / 0.3), 2)
         img = prop_image(pr, pr.get("size", 0.14) * H)
+        if img is not None and MODE["vertical"] and sc.get("_tracks"):
+            # Shorts only show a narrow column around Milo: keep the whole prop inside it
+            cx = sc["_tracks"][0][1].at(t)["x"]
+            half = view_w() / 2 / 1.12 - img.get_width() * 0.5 - 10
+            if half > 0:
+                px = clamp(px, cx - half, cx + half)
         if img is not None and k > 0.01:
             from stickman import draw_image
             draw_image(c, img, px, py, k, 0.05 * math.sin(t * 1.5 + px))

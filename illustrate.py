@@ -65,7 +65,9 @@ def cut_out(rgb):
         keep_ids = []
         for i, (sz, sl) in enumerate(zip(sizes, objs)):
             h, w = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
-            flat_below = h < 0.3 * w and sl[0].start > main_bottom - 0.15 * (objs[big][0].stop - objs[big][0].start)
+            mh = objs[big][0].stop - objs[big][0].start
+            cy = (sl[0].start + sl[0].stop) / 2
+            flat_below = h < 0.38 * w and cy > objs[big][0].start + 0.6 * mh
             if i == big or (sz > 0.01 * sizes.max() and not flat_below):
                 keep_ids.append(i + 1)
         fg = np.isin(lab2, keep_ids)
