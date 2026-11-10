@@ -28,13 +28,18 @@ def _key(desc):
     return hashlib.sha1(desc.strip().lower().encode()).hexdigest()[:16]
 
 
-def _fetch(desc, seed):
+BG_STYLE = ("2D flat vector cartoon background illustration for a kids animated explainer, detailed environment, "
+            "soft lighting, vibrant colors, clean shapes, empty open space in the middle and lower half where a "
+            "character will stand, no people, no characters, no text, no letters")
+
+
+def _fetch(desc, seed, style=None):
     import base64
     import json
     acct, tok = os.environ.get("CF_ACCOUNT_ID"), os.environ.get("CF_API_TOKEN")
     if not (acct and tok):
         raise RuntimeError("no CF_ACCOUNT_ID / CF_API_TOKEN")
-    body = json.dumps({"prompt": f"{desc.strip()}, {STYLE}", "steps": 8}).encode()
+    body = json.dumps({"prompt": f"{desc.strip()}, {style or STYLE}", "steps": 8}).encode()
     req = urllib.request.Request(
         f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/@cf/black-forest-labs/flux-1-schnell",
         data=body, headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
@@ -125,8 +130,9 @@ def _to_library(name, path, desc):
     drive, folder = lib
     try:
         from googleapiclient.http import MediaFileUpload
+        mt = "image/jpeg" if name.endswith(".jpg") else "image/png"
         drive.files().create(body={"name": name, "parents": [folder], "description": desc[:500]},
-                             media_body=MediaFileUpload(path, mimetype="image/png")).execute()
+                             media_body=MediaFileUpload(path, mimetype=mt)).execute()
     except Exception as e:
         print(f"  (library write failed: {e})")
 
@@ -181,3 +187,21 @@ def illustration(desc, px):
     c.set_source_surface(img, pad, pad); c.paint()
     _mem[key] = out
     return out
+
+
+def backdrop(desc):
+    """A full painted scene (PIL RGB, square) for a story location; cached like the props."""
+    from PIL import Image
+    os.makedirs(CACHE, exist_ok=True)
+    name = "bg_" + _key(desc) + ".jpg"
+    path = os.path.join(CACHE, name)
+    if not (os.path.exists(path) or _from_library(name, path)):
+        try:
+            data = _fetch(desc, 0, BG_STYLE)
+            Image.open(io.BytesIO(data)).convert("RGB").save(path, quality=92)
+            print(f"  (painted backdrop '{desc}')")
+            _to_library(name, path, desc)
+        except Exception as e:
+            print(f"  (could not paint backdrop '{desc}': {e})")
+            return None
+    return Image.open(path).convert("RGB")

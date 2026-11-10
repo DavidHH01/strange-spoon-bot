@@ -146,11 +146,12 @@ def _face(c, p, t, seed, facing_shift):
     c.restore()
 
 
-def draw_milo(c, x, y, s, p, t, lit=1.0, facing=1, seed=0):
+def draw_milo(c, x, y, s, p, t, lit=1.0, facing=1, seed=0, shadow=True):
     dim = 1 - lit
     c.save(); c.translate(x, y); c.scale(s, s)
-    c.save(); c.scale(1, 0.2); c.set_source_rgba(0, 0, 0, 0.28 * lit + 0.1)
-    c.arc(0, 0, 58, 0, 2 * math.pi); c.fill(); c.restore()
+    if shadow:
+        c.save(); c.scale(1, 0.2); c.set_source_rgba(0, 0, 0, 0.28 * lit + 0.1)
+        c.arc(0, 0, 58, 0, 2 * math.pi); c.fill(); c.restore()
     c.scale(facing * K, K)
     c.push_group()
     walk = p.get("walk", 0)

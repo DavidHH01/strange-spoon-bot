@@ -409,6 +409,39 @@ class Set:
             c.restore()
 
 
+class PaintedSet:
+    """A scene painted by the illustration model from a description (inside a whale, a volcano, ...).
+    Falls back to the built-in set when the drawing is not available."""
+
+    def __init__(self, desc, fallback):
+        self.desc, self.fallback, self.name = desc, fallback, "painted"
+        self.time = fallback.time
+        self.surf = None
+        try:
+            from illustrate import backdrop
+            img = backdrop(desc)  # PIL RGB, square
+            if img is not None:
+                from PIL import Image
+                side = int(W * 1.12)  # a bit bigger than the frame so the camera can drift
+                img = img.resize((side, side), Image.LANCZOS)
+                buf = io.BytesIO(); img.save(buf, "PNG"); buf.seek(0)
+                self.surf = cairo.ImageSurface.create_from_png(buf)
+        except Exception as e:
+            print(f"  (backdrop failed: {e})")
+        if self.surf is None:
+            self.name = fallback.name
+
+    def draw(self, c, t, st, zoom, cx, cy):
+        if self.surf is None:
+            return self.fallback.draw(c, t, st, zoom, cx, cy)
+        c.save(); camera(c, zoom, cx, cy, 0.85)
+        side = self.surf.get_width()
+        c.set_source_surface(self.surf, W / 2 - side / 2, H / 2 - side / 2)
+        c.get_source().set_filter(cairo.FILTER_GOOD)
+        c.paint()
+        c.restore()
+
+
 # ======================================================= cast and actions
 ACTIONS = {
     "idle": dict(),
@@ -435,6 +468,10 @@ ACTIONS = {
     "nervous": dict(fa=(30.0, 110.0), ba=(-30.0, -110.0), worry=0.8, mouth="nervous", look=(-0.6, 0.1), hf="grip", hb="grip"),
     "grin": dict(mouth="grin", brows=0.5, fa=(20.0, 20.0)),
     "peace": dict(fa=(130.0, 20.0), mouth="grin", brows=0.5, hf="peace"),
+    "swim": dict(fa=(100.0, 20.0), ba=(-100.0, -20.0), mouth="o", brows=0.4, look=(1.0, 0.0)),
+    "fall": dict(fa=(160.0, 10.0), ba=(-160.0, -10.0), mouth="scream", brows=1.0, worry=1.0, eyes=1.45, squash=-0.4),
+    "float": dict(fa=(70.0, 30.0), ba=(-70.0, -30.0), mouth="o", brows=0.6, eyes=1.2),
+    "amazed": dict(fa=(60.0, 100.0), ba=(-60.0, -100.0), mouth="open", brows=0.9, eyes=1.35, look=(0.4, -0.5)),
 }
 DEFAULT_CAST = {
     "M": dict(rig="milo"),   # Milo, the channel's protagonist: everything happens to him
@@ -447,9 +484,9 @@ DEFAULT_CAST = {
 }
 
 
-def draw_actor(c, x, y, s, p, t, look, lit=1.0, facing=1, seed=0):
+def draw_actor(c, x, y, s, p, t, look, lit=1.0, facing=1, seed=0, shadow=True):
     if look.get("rig") == "milo":
-        draw_milo(c, x, y, s, p, t, lit=lit, facing=facing, seed=seed)
+        draw_milo(c, x, y, s, p, t, lit=lit, facing=facing, seed=seed, shadow=shadow)
     else:
         draw_person(c, x, y, s, p, t, look, lit=lit, facing=facing, seed=seed)
 
@@ -459,6 +496,8 @@ def actor_track(a, t0, t1):
     x = a.get("x", 0.5) * W
     start_x = a.get("from_x", a.get("x", 0.5)) * W
     base = dict(ACTIONS.get(a.get("act", "idle"), {}))
+    base["yy"] = (a["y"] * H - a["_ground"]) if a.get("y") is not None else 0.0
+    base["sz"] = float(a.get("grow_from", 1.0))
     keys = []
     cur = pose(x=start_x, **base)
     if start_x != x:  # walks in
@@ -473,17 +512,32 @@ def actor_track(a, t0, t1):
     for b in sorted(a.get("do", []), key=lambda b: b.get("at", 0)):
         bt = t0 + clamp(b.get("at", 0), 0, 1.5) * dur
         act = b.get("act", "idle")
+        if act in ("move_to", "swim_to", "fly_to"):  # glide (no steps) to x / y, e.g. swimming or being sucked in
+            nx = b.get("x", cur["x"] / W) * W
+            ny = (b["y"] * H - a["_ground"]) if b.get("y") is not None else cur["yy"]
+            d = float(b.get("dur", 0.9))
+            keys.append((bt, dict(cur)))
+            extra = ACTIONS.get(b.get("pose", "swim" if act == "swim_to" else ""), {})
+            cur = dict(cur, x=nx, yy=ny, **extra)
+            keys.append((bt + d, dict(cur)))
+            continue
+        if act in ("scale", "shrink", "grow", "vanish"):
+            to = 0.0 if act == "vanish" else float(b.get("to", 0.35 if act == "shrink" else 1.6))
+            keys.append((bt, dict(cur)))
+            cur = dict(cur, sz=to)
+            keys.append((bt + float(b.get("dur", 0.6)), dict(cur)))
+            continue
         if act == "walk_to":
             nx = b.get("x", 0.5) * W
             d = abs(nx - cur["x"]) / 300.0
             keys.append((bt, dict(cur)))
             keys.append((bt + 0.05, dict(cur, walk=1.0)))
-            cur = pose(x=nx, **{k: v for k, v in cur.items() if k not in ("x", "walk")})
+            cur = dict({k: v for k, v in cur.items() if k not in ("x", "walk")}, x=nx, walk=0.0)
             keys.append((bt + d, dict(cur, walk=1.0)))
             keys.append((bt + d + 0.15, dict(cur, walk=0.0)))
             continue
         keys.append((bt, dict(cur)))
-        cur = pose(x=cur["x"], **ACTIONS.get(act, {}))
+        cur = pose(x=cur["x"], yy=cur["yy"], sz=cur["sz"], **ACTIONS.get(act, {}))
         keys.append((bt + 0.35, dict(cur)))
     keys.sort(key=lambda k: k[0])
     return Track(keys, spring=("fa", "ba", "head", "squash"))
@@ -587,6 +641,13 @@ class Plan:
                 opts = dict(sp); opts["moon"] = sp["moon"]
                 self.sets[key] = Set(key[0] if key[0] in SETS else "street", key[1] if key[1] in TIMES else "night", opts)
             sc["_set"] = self.sets[key]
+            bd = sc.get("backdrop")
+            if bd and bd.get("draw"):
+                sc["_set"] = self.sets.setdefault(("painted", bd["draw"]), PaintedSet(bd["draw"], sc["_set"]))
+            g = (sc["ground"] * H) if sc.get("ground") is not None else GROUND.get(sc["_set"].name, 900)
+            sc["_ground"] = g
+            for a in sc.get("actors", []):
+                a["_ground"] = g
             sc["_tracks"] = [(a, actor_track(a, self.s[i], self.e[i])) for a in sc.get("actors", [])]
 
     def scene_at(self, t):
@@ -635,7 +696,8 @@ def render_scene(c, plan, i, t, st):
     elif MODE["vertical"] and sc.get("_tracks"):
         # Shorts follow the protagonist (first actor), framed from the knees up a little
         a0, tr0 = sc["_tracks"][0]
-        focus = (tr0.at(t)["x"], GROUND.get(name, 900) - 170)
+        p0 = tr0.at(t)
+        focus = (p0["x"], sc["_ground"] + p0.get("yy", 0) - 170)
     else:
         focus = (860, 520) if name == "space" else (W / 2, H / 2)
     zoom, cx, cy = cam_for(sc, u, focus)
@@ -658,9 +720,26 @@ def render_scene(c, plan, i, t, st):
     dark = st.get("dark", 0)
     s = sc["_set"]
     s.draw(c, t, st, zoom, cx, cy)
-    # props and actors in world space (parallax 1)
+    # props and actors in world space (parallax 1); props marked "front" are drawn over the actors
     c.save(); camera(c, zoom, cx, cy, 1.0)
+    draw_props(c, plan, i, t, sc, front=False)
+    draw_actors(c, plan, i, t, sc, dark)
+    draw_props(c, plan, i, t, sc, front=True)
+    c.restore()
+    if dark:
+        c.set_source_rgba(0.02, 0.03, 0.1, 0.45 * dark); c.paint()
+    if not MODE["vertical"]:
+        draw_overlays(c, plan, i, t)
+    for fx in sc.get("effects", []):
+        at = plan.frac(i, fx.get("at", 0.5))
+        if fx["type"] == "flash" and at < t < at + 0.8:
+            c.set_source_rgba(1, 1, 1, 0.85 * (1 - (t - at) / 0.8)); c.paint()
+
+
+def draw_props(c, plan, i, t, sc, front):
     for pr in sc.get("props", []):
+        if bool(pr.get("front")) != front:
+            continue
         at = plan.frac(i, pr.get("at", 0.0))
         if t < at:
             continue
@@ -677,8 +756,16 @@ def render_scene(c, plan, i, t, st):
             if t > vt:
                 burst(c, px, py, clamp((t - vt) / 1.0))
                 k *= 1 - back_out(clamp((t - vt) / 0.3), 2)
-        img = prop_image(pr, pr.get("size", 0.14) * H)
-        if img is not None and MODE["vertical"] and sc.get("_tracks"):
+        size = pr.get("size", 0.14)
+        if pr.get("scale_to") is not None:
+            sk = ease_io((t - plan.frac(i, pr.get("scale_at", 0.5))) / pr.get("scale_dur", 0.8))
+            k *= lerp(1.0, pr["scale_to"] / max(size, 1e-3), clamp(sk))
+        img = prop_image(pr, size * H)
+        if img is not None and pr.get("flip"):
+            fl = cairo.ImageSurface(cairo.FORMAT_ARGB32, img.get_width(), img.get_height())
+            fc = cairo.Context(fl); fc.translate(img.get_width(), 0); fc.scale(-1, 1)
+            fc.set_source_surface(img, 0, 0); fc.paint(); img = fl
+        if img is not None and MODE["vertical"] and sc.get("_tracks") and size < 0.3:
             # Shorts only show a narrow column around Milo: keep the whole prop inside it
             cx = sc["_tracks"][0][1].at(t)["x"]
             half = view_w() / 2 / 1.12 - img.get_width() * 0.5 - 10
@@ -686,8 +773,12 @@ def render_scene(c, plan, i, t, st):
                 px = clamp(px, cx - half, cx + half)
         if img is not None and k > 0.01:
             from stickman import draw_image
-            draw_image(c, img, px, py, k, 0.05 * math.sin(t * 1.5 + px))
-    ground = GROUND.get(s.name, 900)
+            wob = 0.05 if size < 0.3 else 0.01
+            draw_image(c, img, px, py, k, wob * math.sin(t * 1.5 + px))
+
+
+def draw_actors(c, plan, i, t, sc, dark):
+    ground = sc["_ground"]
     order = sorted(sc["_tracks"], key=lambda at: at[0].get("depth", 0))
     in_reactions = bool(sc.get("reactions")) and plan.e[i] < t < plan.end[i] - 0.3
     for a, tr in order:
@@ -706,18 +797,20 @@ def render_scene(c, plan, i, t, st):
         if a.get("act") == "wave" or any(b.get("act") == "wave" for b in a.get("do", [])):
             if abs(p["fa"][0] - 140) < 20:
                 p["fa"] = (p["fa"][0], p["fa"][1] + 25 * math.sin(t * 9))
+        if a.get("act") == "swim" or any(b.get("act") in ("swim", "swim_to") for b in a.get("do", [])):
+            if p["fa"][0] > 80:  # breaststroke
+                sw = math.sin(t * 6)
+                p["fa"] = (p["fa"][0] + 25 * sw, p["fa"][1]); p["ba"] = (p["ba"][0] - 25 * sw, p["ba"][1])
         look = plan.cast.get(a.get("id", "A"), DEFAULT_CAST["A"])
-        draw_actor(c, p["x"], ground + a.get("dy", 0), a.get("scale", 1.35), p, t, look,
-                   lit=1 - 0.45 * dark, facing=facing, seed=sum(map(ord, a.get("id", "A"))) % 7)
-    c.restore()
-    if dark:
-        c.set_source_rgba(0.02, 0.03, 0.1, 0.45 * dark); c.paint()
-    if not MODE["vertical"]:
-        draw_overlays(c, plan, i, t)
-    for fx in sc.get("effects", []):
-        at = plan.frac(i, fx.get("at", 0.5))
-        if fx["type"] == "flash" and at < t < at + 0.8:
-            c.set_source_rgba(1, 1, 1, 0.85 * (1 - (t - at) / 0.8)); c.paint()
+        sz = p.get("sz", 1.0)
+        if sz < 0.02:
+            continue
+        yy = p.get("yy", 0.0)
+        if yy < -5 or a.get("y") is not None:  # off the ground: gentle bob (and no shadow)
+            yy += 10 * math.sin(t * 2.2 + p["x"] * 0.01)
+        air = yy < -5 or a.get("y") is not None
+        draw_actor(c, p["x"], ground + yy + a.get("dy", 0), a.get("scale", 1.35) * sz, p, t, look,
+                   lit=1 - 0.45 * dark, facing=facing, seed=sum(map(ord, a.get("id", "A"))) % 7, shadow=not air)
 
 
 def draw_overlays(c, plan, i, t):
