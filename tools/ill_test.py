@@ -4,9 +4,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PIL import Image
 import illustrate, bot
 
-DESCS = ["a cute jellyfish",  #
-         "a pistol shrimp snapping its giant claw", "a blue whale", "a glowing neutron star",
-         "a giant red chili pepper with flames", "a mosquito", "the planet Jupiter", "a cheetah running fast"]
+DESCS = ["side view of a giant blue whale swimming with its huge mouth wide open, the upper jaw lined with a dense curtain of thin white comb-like baleen bristles, a single small eye",
+         "side view of a friendly giant blue whale gulping water, mouth open very wide like a cave, white baleen bristles like a broom hanging from its upper jaw, one eye",
+         "giant cartoon blue whale in profile with an enormous open mouth full of fine white hair-like baleen plates packed tightly together, one eye, long grooved throat",
+         "a small yellow cartoon submarine with round portholes and a propeller",
+         "a pale pink ghostly snailfish, a soft tadpole-shaped deep-sea fish with a big head and see-through skin",
+         "a big round brass pressure gauge with its needle pushed far into the red zone"]
 paths = [illustrate.illustration_png(d) for d in DESCS]
 tiles = []
 for bg in ((40, 60, 120), (235, 225, 200)):
