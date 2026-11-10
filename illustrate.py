@@ -22,6 +22,7 @@ STYLE = ("cute 2D flat vector cartoon illustration, soft cel shading, bold clean
          "isolated on a plain pure white background, no text, no frame, no ground, no shadow")
 CACHE = os.environ.get("ILL_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "ss_ill")
 _mem = {}
+QUOTA = {"hit": False}  # set when Cloudflare's free daily allowance is used up (resets 00:00 UTC)
 
 
 def _key(desc):
@@ -35,6 +36,8 @@ BG_STYLE = ("empty environment only, 2D flat vector cartoon background painting 
 def _fetch(desc, seed, style=None):
     import base64
     import json
+    if QUOTA["hit"]:
+        raise RuntimeError("daily drawing allowance used up")
     acct, tok = os.environ.get("CF_ACCOUNT_ID"), os.environ.get("CF_API_TOKEN")
     if not (acct and tok):
         raise RuntimeError("no CF_ACCOUNT_ID / CF_API_TOKEN")
@@ -46,7 +49,10 @@ def _fetch(desc, seed, style=None):
         with urllib.request.urlopen(req, timeout=120) as r:
             res = json.loads(r.read())
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"HTTP {e.code}: {e.read()[:300]!r}")
+        body = e.read()[:300]
+        if e.code == 429 or b"daily free allocation" in body:
+            QUOTA["hit"] = True
+        raise RuntimeError(f"HTTP {e.code}: {body!r}")
     return base64.b64decode(res["result"]["image"])
 
 
@@ -122,11 +128,47 @@ def _from_library(name, path):
     return False
 
 
+def write_index():
+    """Drive root > illustrations_index.txt: one line per saved drawing ("prop" or "backdrop" + its exact
+    description), so the script writers can reuse a drawing by repeating its description word for word."""
+    lib = _drive_lib()
+    if not lib:
+        return
+    drive, folder = lib
+    try:
+        rows, token = [], None
+        while True:
+            res = drive.files().list(q=f"'{folder}' in parents and trashed = false", pageSize=1000, pageToken=token,
+                                     fields="nextPageToken, files(name, description, createdTime)").execute()
+            rows += res.get("files", []); token = res.get("nextPageToken")
+            if not token:
+                break
+        rows.sort(key=lambda f: f.get("createdTime", ""))
+        lines = [("backdrop" if f["name"].startswith("bg") else "prop") + " | " + (f.get("description") or "").strip()
+                 for f in rows if f.get("description")]
+        body = "\n".join(lines) + "\n"
+        from googleapiclient.http import MediaIoBaseUpload
+        root = os.environ["DRIVE_FOLDER_ID"]
+        media = MediaIoBaseUpload(io.BytesIO(body.encode()), mimetype="text/plain")
+        old = drive.files().list(q=f"'{root}' in parents and name = 'illustrations_index.txt' and trashed = false",
+                                 fields="files(id)").execute().get("files", [])
+        if old:
+            drive.files().update(fileId=old[0]["id"], media_body=media).execute()
+        else:
+            drive.files().create(body={"name": "illustrations_index.txt", "parents": [root]}, media_body=media).execute()
+    except Exception as e:
+        print(f"  (index write failed: {e})")
+
+
 def _to_library(name, path, desc):
     lib = _drive_lib()
     if not lib:
         return
     drive, folder = lib
+    if not _drive.get("atexit"):
+        import atexit
+        atexit.register(write_index)
+        _drive["atexit"] = True
     try:
         from googleapiclient.http import MediaFileUpload
         mt = "image/jpeg" if name.endswith(".jpg") else "image/png"
@@ -157,8 +199,10 @@ def illustration_png(desc):
             print(f"  (drew '{desc}')")
             _to_library(name, path, desc)
             return path
-        except Exception as e:  # network hiccup or rate limit: wait and retry
+        except Exception as e:  # network hiccup: wait and retry (not when the daily allowance is gone)
             last = e
+            if QUOTA["hit"] or "NSFW" in str(e):
+                break
             time.sleep(3 + 5 * attempt)
     print(f"  (could not draw '{desc}': {last})")
     return None

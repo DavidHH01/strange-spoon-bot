@@ -295,6 +295,19 @@ def build_video(short, clip_paths, workdir, out_path, fake_voice=False, music=No
         import shutil
         import longform
         final, secs = longform.build_short(short, Path(workdir) / "milo", music=music)
+        import illustrate
+        if illustrate.QUOTA["hit"]:
+            # some drawings fell back to emoji: wait for tomorrow's allowance unless it is about to go live
+            at = short.get("publish_at")
+            hours = 99.0
+            if at:
+                try:
+                    hours = (dt.datetime.fromisoformat(at.replace("Z", "+00:00")) -
+                             dt.datetime.now(dt.timezone.utc)).total_seconds() / 3600
+                except ValueError:
+                    pass
+            if hours > 3:
+                raise VoiceUnavailable("daily drawing allowance used up; this Short waits for it to reset (00:00 UTC)")
         shutil.copy(final, out_path)
         return secs
     work = Path(workdir)
