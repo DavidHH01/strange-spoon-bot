@@ -1,0 +1,109 @@
+"""Drawn props for the cartoon engine: an AI illustration of a short description, in the channel's flat
+cartoon style, with its white background removed. Free (Pollinations, no key) and cached on disk.
+Falls back to None so callers can use the emoji instead."""
+import hashlib
+import io
+import os
+import time
+import urllib.parse
+import urllib.request
+
+import numpy as np
+
+try:
+    import cairocffi as cairo
+except ImportError:  # pragma: no cover
+    import cairo
+
+STYLE = ("cute 2D flat vector cartoon illustration, soft cel shading, bold clean shapes, vibrant saturated colors, "
+         "kids animated explainer style like Kurzgesagt meets Pixar, single subject fully visible and centered, "
+         "isolated on a plain pure white background, no text, no frame, no ground, no shadow")
+CACHE = os.environ.get("ILL_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "ss_ill")
+_mem = {}
+
+
+def _key(desc):
+    return hashlib.sha1(desc.strip().lower().encode()).hexdigest()[:16]
+
+
+def _fetch(desc, seed):
+    prompt = f"{desc.strip()}, {STYLE}"
+    url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) +
+           f"?width=768&height=768&nologo=true&seed={seed}&model=flux")
+    req = urllib.request.Request(url, headers={"User-Agent": "strange-spoon-bot/1.0"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return r.read()
+
+
+def cut_out(rgb):
+    """RGBA from an RGB array: the near-white region connected to the border becomes transparent."""
+    from scipy import ndimage
+    a = rgb.astype(np.int16)
+    whiteish = (a.min(axis=2) > 228) & ((a.max(axis=2) - a.min(axis=2)) < 22)
+    lab, _ = ndimage.label(whiteish)
+    border = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))) - {0}
+    bg = np.isin(lab, list(border))
+    fg = ~bg
+    fg = ndimage.binary_opening(fg, iterations=1)
+    lab2, n = ndimage.label(fg)  # drop specks: keep components bigger than 1% of the largest
+    if n > 1:
+        sizes = ndimage.sum(fg, lab2, range(1, n + 1))
+        keep = np.isin(lab2, [i + 1 for i, s in enumerate(sizes) if s > 0.01 * sizes.max()])
+        fg = keep
+    fg = ndimage.binary_fill_holes(fg) | (fg & ~bg)
+    alpha = ndimage.gaussian_filter(fg.astype(np.float32), 0.8)
+    out = np.dstack([rgb, (alpha * 255).clip(0, 255).astype(np.uint8)])
+    ys, xs = np.nonzero(alpha > 0.1)
+    if len(xs) == 0:
+        return None
+    pad = 6
+    return out[max(0, ys.min() - pad):ys.max() + pad, max(0, xs.min() - pad):xs.max() + pad]
+
+
+def illustration_png(desc):
+    """Path of the cut-out PNG for this description (generated once, then cached)."""
+    os.makedirs(CACHE, exist_ok=True)
+    path = os.path.join(CACHE, _key(desc) + ".png")
+    if os.path.exists(path):
+        return path
+    from PIL import Image
+    last = None
+    for attempt in range(3):
+        try:
+            data = _fetch(desc, seed=int(_key(desc)[:6], 16) + attempt)
+            rgb = np.asarray(Image.open(io.BytesIO(data)).convert("RGB"))
+            rgba = cut_out(rgb)
+            if rgba is None or rgba.shape[0] < 40:
+                raise ValueError("empty cut-out")
+            Image.fromarray(rgba, "RGBA").save(path)
+            print(f"  (drew '{desc}')")
+            return path
+        except Exception as e:  # network hiccup or rate limit: wait and retry
+            last = e
+            time.sleep(8 + 10 * attempt)
+    print(f"  (could not draw '{desc}': {last})")
+    return None
+
+
+def illustration(desc, px):
+    """Cairo surface of the illustration, longest side = px, with a soft drop shadow."""
+    key = (desc, int(px))
+    if key in _mem:
+        return _mem[key]
+    path = illustration_png(desc)
+    if not path:
+        _mem[key] = None
+        return None
+    from PIL import Image
+    im = Image.open(path).convert("RGBA")
+    s = px / max(im.size)
+    im = im.resize((max(1, int(im.width * s)), max(1, int(im.height * s))), Image.LANCZOS)
+    buf = io.BytesIO(); im.save(buf, "PNG"); buf.seek(0)
+    img = cairo.ImageSurface.create_from_png(buf)
+    pad = 14
+    out = cairo.ImageSurface(cairo.FORMAT_ARGB32, img.get_width() + pad * 2, img.get_height() + pad * 2)
+    c = cairo.Context(out)
+    c.set_source_rgba(0, 0, 0, 0.16); c.mask_surface(img, pad + 5, pad + 9)
+    c.set_source_surface(img, pad, pad); c.paint()
+    _mem[key] = out
+    return out
