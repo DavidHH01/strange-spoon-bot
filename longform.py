@@ -1359,11 +1359,14 @@ def process_drive():
     tracks = [f for f in bot.drive_list(drive, inst) if f["name"].lower().endswith(".mp3")]
     bot.redo_published(drive, youtube, pending, published)  # REDO.txt in a Published folder = rebuild it
     folders = sorted(bot.drive_list(drive, pending, "mimeType = 'application/vnd.google-apps.folder'"), key=lambda f: f["name"])
-    for folder in folders[:1]:  # one long video per run
+    folders = [f for f in folders if not f["name"].startswith("replaced ")]
+    for folder in folders[:2]:  # at most one long video per run (the loop skips folders still waiting)
         files = bot.drive_list(drive, folder["id"])
         names = {f["name"].lower() for f in files}
         if "error.txt" in names:
             print(f"[{folder['name']}] has ERROR.txt, skipping"); continue
+        if "predraw.txt" in names:
+            print(f"[{folder['name']}] waiting for its drawings (PREDRAW.txt)"); continue
         spec_f = next((f for f in files if f["name"].lower() == "long.json"), None)
         if not spec_f:
             print(f"[{folder['name']}] no long.json yet"); continue
@@ -1411,6 +1414,7 @@ def process_drive():
             drive, youtube = bot.google_services()
             bot.drive_write_text(drive, folder["id"], "ERROR.txt",
                                  f"{dt.datetime.now().isoformat()}\n{e}\n\nFix and delete this file to retry.")
+        break  # one long video per run
 
 
 def main():

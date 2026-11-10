@@ -52,8 +52,9 @@ def main():
                 ok += got is not None
             print(f"[{folder['name']}] {ok}/{len(todo)} drawings ready")
             if ok == len(todo):
-                drive.files().update(fileId=mark["id"], body={"name": "REDO.txt"}).execute()
-                print(f"[{folder['name']}] all drawings ready: marked REDO for the long-form job")
+                new = "REDO.txt" if parent == "Published" else "predraw_done.txt"
+                drive.files().update(fileId=mark["id"], body={"name": new}).execute()
+                print(f"[{folder['name']}] all drawings ready: {new} (the long-form job renders it next)")
             if illustrate.QUOTA["hit"] or illustrate.STATS["new"] >= MAX_NEW:
                 print(f"{illustrate.STATS['new']} new drawings tonight; continuing tomorrow")
                 return
