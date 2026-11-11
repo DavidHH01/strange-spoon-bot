@@ -26,3 +26,4 @@ for d, p in zip(DESCS, paths):
                              media_body=MediaFileUpload(p, mimetype="image/png")).execute()
 print("ok", [bool(p) for p in paths])
 # run Tue Nov 10 08:28:42 UTC 2026
+# probe Wed Nov 11 10:30:42 UTC 2026
