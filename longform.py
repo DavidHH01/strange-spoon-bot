@@ -1179,9 +1179,9 @@ def make_thumbnail(spec, path):
         c.set_source_rgba(1, 1, 1, 0.92); c.set_line_width(10); c.set_dash([28, 18])
         c.arc(ex, ey, 140, 0, 2 * math.pi); c.stroke(); c.set_dash([])
         text_center(c, "?", ex, ey + 66, 200, (1, 1, 1, 0.95))
-    elif em:
+    elif em or th.get("draw"):
         glow(c, ex, ey, 300, (1, 1, 1), 0.3)
-        img = P_emoji(em, 300)
+        img = prop_image({"emoji": em, "draw": th.get("draw")}, 380) if th.get("draw") else P_emoji(em, 300)
         if img is not None:
             from stickman import draw_image
             draw_image(c, img, ex, ey, 1.0, -0.06)
@@ -1396,7 +1396,20 @@ def process_drive():
                         time.sleep(10 * (attempt + 1))
                         drive, youtube = bot.google_services()
             drive, youtube = bot.google_services()
-            for f, mime in ((final, "video/mp4"), (thumb, "image/jpeg")):
+            sheet = work / "preview.jpg"   # 12 frames for a quick review in Drive
+            try:
+                import subprocess
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(final), "-vf",
+                                f"fps=12/{max(plan.total, 1):.2f},scale=480:-1,tile=4x3", "-frames:v", "1",
+                                "-q:v", "4", str(sheet)], check=True)
+            except Exception as e:
+                print(f"preview sheet failed: {e}")
+            for old in drive.files().list(q=f"'{folder['id']}' in parents and trashed=false and "
+                                            "(name='final.mp4' or name='thumbnail.jpg' or name='preview.jpg')",
+                                          fields="files(id)").execute().get("files", []):
+                drive.files().delete(fileId=old["id"]).execute()   # replaced by this render
+            ups = [(final, "video/mp4"), (thumb, "image/jpeg")] + ([(sheet, "image/jpeg")] if sheet.exists() else [])
+            for f, mime in ups:
                 retry(lambda: drive.files().create(body={"name": f.name, "parents": [folder["id"]]},
                                                    media_body=MediaFileUpload(str(f), mimetype=mime, resumable=True)).execute(),
                       f"Drive upload of {f.name}")
