@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["longform.py", ".github/workflows/longform.yml"]
+    paths: ["longform.py", "illustrate.py", ".github/workflows/longform.yml"]
 
 concurrency:
   group: longform
