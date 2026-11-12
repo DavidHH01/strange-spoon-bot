@@ -103,6 +103,55 @@ def cut_out(rgb):
     return out[max(0, ys.min() - pad):ys.max() + pad, max(0, xs.min() - pad):xs.max() + pad]
 
 
+def remove_plate(rgba):
+    from scipy import ndimage
+    """Drop the pale flat 'floor' ellipse the model paints under standing things (and the white gaps
+    between legs that the hole-fill closed): light, low-saturation, wide, at the very bottom, and touching
+    the transparent background."""
+    a = rgba[:, :, :3].astype(np.int16)
+    alpha = rgba[:, :, 3] > 30
+    ys, xs = np.nonzero(alpha)
+    if len(ys) == 0:
+        return rgba
+    top, bot = ys.min(), ys.max(); H = bot - top + 1
+    light = alpha & (a.min(axis=2) > 165) & ((a.max(axis=2) - a.min(axis=2)) < 45)
+    plate = light & (a.min(axis=2) < 240)   # the floor ellipse is a pale grey/lilac, not pure white
+    lab, n = ndimage.label(plate)
+    if n == 0:
+        return rgba
+    kill = np.zeros_like(alpha)
+    objs = ndimage.find_objects(lab)
+    total = alpha.sum()
+    for i, sl in enumerate(objs):
+        comp = lab[sl] == i + 1
+        area = comp.sum()
+        h, w = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
+        if area < 0.01 * total or h > 0.45 * w or sl[0].stop < bot - 0.04 * H or sl[0].start < top + 0.55 * H:
+            continue
+        m = lab == i + 1
+        ring = ndimage.binary_dilation(m, iterations=3) & ~m
+        if (~alpha[ring]).mean() < 0.25:
+            continue
+        kill |= m
+    if not kill.any():
+        return rgba
+    # also the white pockets between the legs right above the plate
+    above = light & ~kill
+    lab2, n2 = ndimage.label(above)
+    near = ndimage.binary_dilation(kill, iterations=4)
+    for i, sl in enumerate(ndimage.find_objects(lab2)):
+        m = lab2 == i + 1
+        if (m & near).any() and sl[0].start > top + 0.5 * H and (a[m].min(axis=1) > 225).mean() > 0.6:
+            kill |= m
+    kill |= ndimage.binary_dilation(kill, iterations=3) & alpha & (a.min(axis=2) > 140) & ((a.max(axis=2) - a.min(axis=2)) < 45)
+    out = rgba.copy()
+    soft = ndimage.gaussian_filter(kill.astype(np.float32), 0.8)
+    out[:, :, 3] = (out[:, :, 3] * (1 - soft)).clip(0, 255).astype(np.uint8)
+    # crop again
+    ys, xs = np.nonzero(out[:, :, 3] > 25)
+    return out[max(0, ys.min() - 6):ys.max() + 6, max(0, xs.min() - 6):xs.max() + 6]
+
+
 _drive = {}
 
 
@@ -232,6 +281,10 @@ def illustration(desc, px):
         return None
     from PIL import Image
     im = Image.open(path).convert("RGBA")
+    try:   # older drawings in the library still carry the floor ellipse
+        im = Image.fromarray(remove_plate(np.asarray(im)), "RGBA")
+    except Exception as e:
+        print(f"  (plate removal skipped: {e})")
     s = px / max(im.size)
     im = im.resize((max(1, int(im.width * s)), max(1, int(im.height * s))), Image.LANCZOS)
     buf = io.BytesIO(); im.save(buf, "PNG"); buf.seek(0)
