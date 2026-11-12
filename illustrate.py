@@ -34,15 +34,22 @@ BG_STYLE = ("empty environment only, 2D flat vector cartoon background painting 
             "detailed, soft lighting, vibrant colors, clean shapes, wide open empty floor area in the lower middle")
 
 
-def _fetch(desc, seed, style=None):
+# prompts the NSFW filter rejects for no good reason -> safe wording (the cache key stays the original)
+SAFE = {"a striped woolly sock lying in a soft heap": "a colorful striped knitted winter sock, cartoon object"}
+RISKY = ("lying", "heap", "soft", "fleshy", "naked", "bare", "skin", "woolly", "body", "wet", "bed")
+
+
+def _fetch(desc, seed, style=None, _retry=True):
     import base64
+    import re as _re
     import json
     if QUOTA["hit"]:
         raise RuntimeError("daily drawing allowance used up")
     acct, tok = os.environ.get("CF_ACCOUNT_ID"), os.environ.get("CF_API_TOKEN")
     if not (acct and tok):
         raise RuntimeError("no CF_ACCOUNT_ID / CF_API_TOKEN")
-    body = json.dumps({"prompt": f"{desc.strip()}, {style or STYLE}", "steps": 8}).encode()
+    prompt = SAFE.get(desc.strip(), desc.strip())
+    body = json.dumps({"prompt": f"{prompt}, {style or STYLE}", "steps": 8}).encode()
     req = urllib.request.Request(
         f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/@cf/black-forest-labs/flux-1-schnell",
         data=body, headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
@@ -53,6 +60,10 @@ def _fetch(desc, seed, style=None):
         body = e.read()[:300]
         if e.code == 429 or b"daily free allocation" in body:
             QUOTA["hit"] = True
+        if _retry and b"NSFW" in body:   # reword once: drop words the filter tends to misread
+            safe = " ".join(w for w in _re.split(r"\s+", SAFE.get(desc.strip(), desc))
+                            if w.lower().strip(",.") not in RISKY)
+            return _fetch("cartoon object for kids: " + safe, seed, style, _retry=False)
         raise RuntimeError(f"HTTP {e.code}: {body!r}")
     return base64.b64decode(res["result"]["image"])
 

@@ -9,7 +9,7 @@ from googleapiclient.http import MediaIoBaseUpload
 DRAW = {
     "🍪": "a round golden chocolate chip cookie with a bite taken out of it",
     "🐜": "side view of a shiny red-brown cartoon ant with six legs and two curved antennae, a single eye",
-    "🧦": "a striped woolly sock lying in a soft heap",
+    "🧦": "a colorful striped knitted winter sock, cartoon object",
     "🐈": "side view of a big fluffy orange tabby cat walking, a single eye",
     "💪": "a strong cartoon arm flexing a big round bicep",
     "⚖️": "a golden balance scale with two hanging pans",
