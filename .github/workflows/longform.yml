@@ -1,7 +1,7 @@
 name: Long-form video
 
 # Renders the next long video waiting in Drive > Long > Pending and uploads it to YouTube
-# (scheduled: private until its publish_at).
+# (scheduled: private until its publish_at). Push this file to run it now.
 on:
   schedule:
     - cron: "40 2 * * *"     # daily (UTC); does nothing if no long.json is waiting
