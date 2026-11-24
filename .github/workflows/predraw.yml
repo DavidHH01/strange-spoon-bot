@@ -2,8 +2,8 @@ name: Pre-draw long videos
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "50 0,8,14,20 * * *"   # several tries a day: GitHub delays crons and the drawing quota resets at an odd hour
+  # schedule:   # paused by David 24 Nov 2026
+    # - cron: "50 0,8,14,20 * * *"   # several tries a day: GitHub delays crons and the drawing quota resets at an odd hour
   push:
     branches: [main]
     paths: ["predraw.py", "tools/upgrade_long.py", ".github/workflows/predraw.yml"]
