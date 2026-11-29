@@ -40,6 +40,12 @@ def reset(engine="BLENDER_EEVEE", res=(1080, 1920), scale=50, samples=16):
         sc.cycles.samples = samples
         sc.cycles.use_denoising = True
         sc.cycles.max_bounces = 3
+        sc.cycles.diffuse_bounces = 2
+        sc.cycles.glossy_bounces = 1
+        sc.cycles.transparent_max_bounces = 2
+        sc.cycles.use_adaptive_sampling = True
+        sc.cycles.adaptive_threshold = 0.05
+        sc.render.use_persistent_data = True
     world = bpy.data.worlds.new("W")
     sc.world = world
     world.use_nodes = True
@@ -260,7 +266,7 @@ class Char:
         # torso
         self.torso = box(name + "_torso", (2.0, 1.0, 2.0), (0, 0, 3.0), sh, 0.1, self.body)
         if logo:
-            plane(name + "_logo", 1.0, 1.0, (0, -0.505, 3.15), (90, 0, 0), img_mat(logo), parent=self.body)
+            plane(name + "_logo", 1.0, 1.0, (0, -0.505, 3.15), (90, 0, 0), img_mat(logo, alpha=False), parent=self.body)
         if tie:
             box(name + "_tie", (0.32, 0.06, 1.3), (0, -0.52, 3.2), hexc(tie), 0.03, self.body)
         # arms (pivot at shoulder)

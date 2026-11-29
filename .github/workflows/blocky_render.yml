@@ -17,7 +17,7 @@ jobs:
   render:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     strategy:
       matrix:
         chunk: ${{ fromJson(needs.plan.outputs.chunks) }}
@@ -32,7 +32,7 @@ jobs:
       - name: Render
         run: |
           set -- ${{ matrix.chunk }}
-          python blocky/render.py blocky/voice/timing.json out $1 $2 67 12 2>&1 | grep -E "^shot|Error|Traceback|File" || true
+          python blocky/render.py blocky/voice/timing.json out $1 $2 50 6 2>&1 | grep -E "^shot|Error|Traceback|File" || true
           mkdir -p seg
           for d in out/*; do id=$(basename $d); ffmpeg -loglevel error -y -framerate 24 -i $d/%04d.jpg -c:v libx264 -crf 15 -preset medium -pix_fmt yuv420p seg/$id.mp4; done
           ls -la seg
