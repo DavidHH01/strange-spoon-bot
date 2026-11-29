@@ -7,7 +7,7 @@ on:
     branches: [main]
     paths: ["analytics.py", ".github/workflows/analytics.yml"]
   schedule:
-    - cron: "15 5 * * 1"   # Mondays 06:15 Madrid, before the weekly script task
+    - cron: "13 7 * * *"   # daily 08:13 Madrid, before the daily story task reads it
 
 jobs:
   report:
