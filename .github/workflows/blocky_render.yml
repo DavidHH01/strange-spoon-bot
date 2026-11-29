@@ -17,7 +17,7 @@ jobs:
   render:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     strategy:
       matrix:
         chunk: ${{ fromJson(needs.plan.outputs.chunks) }}
@@ -42,7 +42,11 @@ jobs:
           path: seg
   publish:
     needs: render
+    if: always()
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,6 +55,16 @@ jobs:
         with:
           path: segs
           merge-multiple: true
+      - name: Shots from an earlier run (line "prev RUN_ID" in render_go.txt)
+        run: |
+          prev=$(grep -E '^prev [0-9]+' blocky/render_go.txt | awk '{print $2}' || true)
+          if [ -n "$prev" ]; then
+            mkdir -p old && gh run download $prev -D old -R ${{ github.repository }} || true
+            for f in old/*/*.mp4; do b=$(basename $f); [ -f segs/$b ] || cp $f segs/; done
+          fi
+          ls segs
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: |
           git config user.name "bot"; git config user.email "bot@users.noreply.github.com"
           mkdir -p /tmp/o && cp segs/*.mp4 /tmp/o/
