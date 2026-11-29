@@ -22,3 +22,4 @@ for v in voices:
         meta.append({"id": ln["id"], "dur": round(off, 3), "words": words})
     json.dump(meta, open(os.path.join(d, "timing.json"), "w"), indent=0)
     print(v, "total", round(sum(m["dur"] for m in meta), 1), "s")
+

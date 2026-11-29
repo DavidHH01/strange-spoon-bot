@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     paths: ["blocky/tts.py", "blocky/test_story.json"]
+permissions:
+  contents: write
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -13,8 +15,13 @@ jobs:
         with:
           python-version: "3.11"
       - run: sudo apt-get install -y espeak-ng >/dev/null && pip install -q "kokoro>=0.9.4" soundfile
-      - run: python blocky/tts.py blocky/test_story.json tts_out am_puck am_michael am_eric am_liam
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tts
-          path: tts_out
+      - run: python blocky/tts.py blocky/test_story.json tts_out am_puck am_michael am_eric am_liam am_adam am_echo
+      - name: Publish to the blocky-out branch
+        run: |
+          git config user.name "bot"; git config user.email "bot@users.noreply.github.com"
+          mkdir -p /tmp/o && cp -r tts_out /tmp/o/
+          git fetch origin blocky-out || true
+          git checkout -B blocky-out
+          git rm -rq --cached . >/dev/null 2>&1 || true
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -r /tmp/o/tts_out ./tts && git add tts && git commit -qm "tts output" && git push -f origin blocky-out
