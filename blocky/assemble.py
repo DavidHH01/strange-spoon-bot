@@ -59,14 +59,50 @@ def synth(kind, sr=24000):
     if kind == "rise":
         a = sweep(180, 900, 0.7, 1.5)
         return 0.45 * a * np.linspace(0.3, 1, len(a))
+    if kind == "ding":
+        t = np.arange(int(0.5 * sr)) / sr
+        return 0.35 * (np.sin(2 * np.pi * 1568 * t) + 0.5 * np.sin(2 * np.pi * 2093 * t)) * np.exp(-t * 7)
+    if kind == "whoosh":
+        n = int(0.45 * sr)
+        nz = np.random.RandomState(1).randn(n)
+        env = np.sin(np.linspace(0, np.pi, n)) ** 2
+        return 0.25 * np.convolve(nz, np.ones(30) / 30, mode="same") * env * 6
+    if kind == "thud":
+        return 0.9 * sweep(140, 50, 0.25, 14)
     if kind == "sting":
         t = np.arange(int(1.0 * sr)) / sr
         return 0.35 * sum(np.sin(2 * np.pi * f * t) for f in (110, 131, 156)) / 3 * np.exp(-t * 2.5)
     return np.zeros(1)
 
 
+AUTO_SFX = {"shrink": "pop", "grow": "rise", "vanish": "pop", "appear": "pop", "fall": "thud", "pop": "pop",
+            "spin": "whoosh", "run_to": "whoosh", "cheer_jump": None}
+
+
+def story_sfx(path):
+    """SFX list from a story.json: explicit line "sfx" entries plus sounds for shrink/grow/fall/appear actions."""
+    st = json.load(open(path))
+    out = []
+    for ln in st.get("lines", []):
+        sh = ln.get("shot", {}) or {}
+        for d in sh.get("do", []) or []:
+            k = AUTO_SFX.get(d.get("act"))
+            if k and d.get("word"):
+                out.append((ln["id"], str(d["word"]).lower(), k, 0))
+            if d.get("act") in ("appear",) and str(d.get("who", "")).startswith(("coin", "c")):
+                pass
+        for fx in sh.get("fx", []) or []:
+            if fx.get("word"):
+                out.append((ln["id"], str(fx["word"]).lower(), "sting" if fx.get("type") == "shake" else "whoosh", 0))
+        for x in ln.get("sfx", []) or []:
+            if x.get("word") and x.get("type") in ("pop", "popbig", "rise", "sting", "ding", "whoosh", "thud"):
+                out.append((ln["id"], str(x["word"]).lower(), x["type"], 0))
+    return out
+
+
 def main():
     segs, voice, music, out = sys.argv[1:5]
+    sfx = story_sfx(os.environ["STORY"]) if os.environ.get("STORY") else SFX
     timing = json.load(open(os.path.join(voice, "timing.json")))
     # shot lengths in frames: must match render.py
     lens = {m["id"]: math.ceil((m["dur"] + GAP) * FPS) for m in timing}
@@ -85,7 +121,7 @@ def main():
         vo[o:o + len(a)] += a[: len(vo) - o]
     vo = vo / max(1e-6, np.abs(vo).max()) * 0.85
     words_by = {m["id"]: m["words"] for m in timing}
-    for sid, word, kind, off in SFX:
+    for sid, word, kind, off in sfx:
         for x in words_by.get(sid, []):
             if x["w"].lower().strip(".,!?").startswith(word):
                 o = int((starts[sid] / FPS + x["s"] + off / FPS) * sr)
@@ -112,10 +148,12 @@ def main():
     dec = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst,
                             "-vf", f"scale={W}:{H}:flags=lanczos", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                            stdout=subprocess.PIPE)
+    has_music = bool(music) and os.path.exists(music)
+    ins = ["-i", tmp] + (["-stream_loop", "-1", "-i", music] if has_music else [])
+    fc = ("[2:a]volume=0.13,afade=t=in:d=1[m];[1:a]volume=1.0[v];[v][m]amix=inputs=2:duration=first:normalize=0[a]"
+          if has_music else "[1:a]volume=1.0[a]")
     enc = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
-                            "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", tmp, "-stream_loop", "-1", "-i", music,
-                            "-filter_complex",
-                            "[2:a]volume=0.13,afade=t=in:d=1[m];[1:a]volume=1.0[v];[v][m]amix=inputs=2:duration=first:normalize=0[a]",
+                            "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"] + ins + ["-filter_complex", fc,
                             "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
                             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", out],
                            stdin=subprocess.PIPE)

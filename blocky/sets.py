@@ -200,3 +200,80 @@ def kitchen():
     cyl("lid", 1.05, 0.3, (-3, 11.2, 6.3), hexc("e76f51"))
     box("window", (6, 0.3, 4), (-8, 13.7, 9), m=mat(hexc("bde0fe"), emit=1.0), bevel=0.05)
     point((0, 2, 12), 800, (1, 0.95, 0.85), 4)
+
+
+def _room(floor="d9b38c", wall="f1e3c6", w=30, d=26, h=14, back_y=14):
+    box("floor", (w, d, 0.2), (0, back_y - d / 2, -0.1), hexc(floor), 0)
+    box("backwall", (w, 0.5, h), (0, back_y, h / 2), hexc(wall), 0.05)
+    for x in (-w / 2, w / 2):
+        box("sidewall", (0.5, d, h), (x, back_y - d / 2, h / 2), hexc(wall), 0.05)
+    box("skirting", (w, 0.6, 0.6), (0, back_y - 0.3, 0.3), hexc("ffffff"), 0.05)
+
+
+def bedroom():
+    _room("c8a27a", "b8d8f2")
+    box("bed", (8, 5, 1.6), (-8, 10, 0.8), hexc("6d4c41"), 0.15)
+    box("mattress", (7.6, 4.8, 0.8), (-8, 10, 2.0), hexc("ffffff"), 0.3)
+    box("blanket", (7.6, 3.4, 0.5), (-8, 9.3, 2.45), hexc("3a86ff"), 0.25)
+    box("pillow", (2.4, 1.4, 0.6), (-10.5, 11.4, 2.6), hexc("ffffff"), 0.3)
+    box("desk", (6, 3, 3.4), (8, 11.8, 1.7), hexc("a0522d"), 0.1)
+    box("monitor", (3, 0.3, 2), (8, 12.5, 4.6), hexc("222222"), 0.1)
+    box("screen", (2.7, 0.1, 1.7), (8, 12.32, 4.6), m=mat(hexc("4cc9f0"), emit=1.5), bevel=0.02)
+    box("window", (6, 0.3, 4.5), (0, 13.7, 7.5), m=mat(hexc("bde0fe"), emit=1.2), bevel=0.05)
+    for i, c in enumerate(("ff595e", "ffca3a", "8ac926")):
+        box("poster", (2.2, 0.1, 3), (-11 + i * 3.4, 13.7, 8), hexc(c), 0.03)
+    box("rug", (9, 6, 0.1), (0, 4, 0.05), hexc("e76f51"), 0.2)
+    point((0, 2, 12), 900, (1, 0.95, 0.85), 4)
+
+
+def classroom():
+    _room("b08968", "e9edc9")
+    box("board", (16, 0.3, 6), (0, 13.6, 7), hexc("2d6a4f"), 0.1)
+    box("boardframe", (16.8, 0.25, 6.8), (0, 13.7, 7), hexc("7f5539"), 0.1)
+    box("teacherdesk", (6, 3, 3.2), (6, 9, 1.6), hexc("7f5539"), 0.1)
+    for row in range(3):
+        for col in range(4):
+            x, y = -9 + col * 6, 2 - row * 5
+            box("desk", (3.4, 2.2, 2.6), (x, y, 1.3), hexc("dda15e"), 0.08)
+            box("chair", (2.2, 2.0, 1.6), (x, y - 2.2, 0.8), hexc("457b9d"), 0.08)
+    for x in (-14.7, 14.7):
+        box("win", (0.3, 5, 4), (x, 4, 7), m=mat(hexc("bde0fe"), emit=1.0), bevel=0.05)
+    point((0, 0, 12), 1200, (1, 1, 0.95), 5)
+
+
+def living_room():
+    _room("8d6e63", "ffe5b4")
+    box("sofa", (10, 3.6, 2.2), (0, 9.5, 1.1), hexc("e63946"), 0.3)
+    box("sofaback", (10, 1.2, 3.6), (0, 11.2, 1.8), hexc("d62828"), 0.3)
+    for x in (-5.2, 5.2):
+        box("arm", (1.2, 3.6, 3), (x, 9.5, 1.5), hexc("d62828"), 0.3)
+    box("tvstand", (7, 2, 2), (0, -3, 1), hexc("6d4c41"), 0.1)
+    box("tv", (6, 0.4, 3.4), (0, -3, 3.8), hexc("111111"), 0.1)
+    box("lamp", (0.3, 0.3, 6), (8.5, 10, 3), hexc("333333"), 0.05)
+    cyl("lampshade", 1.0, 1.4, (8.5, 10, 6.4), hexc("ffd166"), m=mat(hexc("ffd166"), emit=2))
+    box("rug", (12, 7, 0.1), (0, 4, 0.05), hexc("2a9d8f"), 0.2)
+    box("frame", (3, 0.1, 2.2), (-6, 13.7, 7.5), hexc("ffbe0b"), 0.05)
+    point((0, 3, 12), 900, (1, 0.93, 0.8), 4)
+
+
+def shop():
+    _room("dee2e6", "fefae0")
+    for x in (-11, -5, 5, 11):
+        box("shelf", (4.5, 2, 8), (x, 12.6, 4), hexc("ced4da"), 0.05)
+        for z in (1.5, 3.5, 5.5, 7.2):
+            for i in range(3):
+                box("item", (1.0, 0.9, 1.2), (x - 1.4 + i * 1.4, 12.0, z), hexc(SHIRTS[(i + int(z) + int(x)) % len(SHIRTS)]), 0.1)
+    box("counter", (8, 3, 3.6), (0, 6, 1.8), hexc("6c757d"), 0.1)
+    box("register", (2, 1.6, 1.2), (1.5, 6, 4.2), hexc("212529"), 0.1)
+    point((0, 2, 12), 1300, (1, 1, 0.95), 5)
+
+
+def office():
+    _room("6c757d", "dfe7ec")
+    box("desk", (10, 4, 3.4), (0, 8, 1.7), hexc("5c4033"), 0.1)
+    box("chair", (3, 3, 4.5), (0, 11.5, 2.25), hexc("1d1d1d"), 0.3)
+    box("flag", (2.5, 0.1, 1.6), (-9, 13.6, 9), hexc("e63946"), 0.03)
+    box("window", (8, 0.3, 6), (5, 13.7, 7), m=mat(hexc("bde0fe"), emit=1.2), bevel=0.05)
+    box("plant", (1.6, 1.6, 2), (-10, 10, 1), hexc("6d4c41"), 0.2)
+    ball("leaves", 1.6, (-10, 10, 3.2), hexc("2d6a4f"))
+    point((0, 2, 12), 1000, (1, 0.97, 0.9), 4)

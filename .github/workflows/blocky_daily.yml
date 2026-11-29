@@ -1,0 +1,151 @@
+name: Blocky daily story
+
+# Picks the next story.json from Drive > Blocky > Pending (publish_at within 40 h), narrates it,
+# renders every line on its own runner, assembles, uploads to YouTube scheduled and moves the folder.
+on:
+  schedule:
+    - cron: "17 3,9,15,21 * * *"
+  push:
+    branches: [main]
+    paths: ["blocky/daily_go.txt"]
+  workflow_dispatch:
+
+concurrency:
+  group: blocky-daily
+  cancel-in-progress: false
+
+env:
+  GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+  GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+  GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+  DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+  CATEGORY_ID: "24"
+
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      found: ${{ steps.find.outputs.found }}
+      shots: ${{ steps.find.outputs.shots }}
+      prerendered: ${{ steps.find.outputs.prerendered }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q google-api-python-client google-auth pillow numpy
+      - id: find
+        run: python blocky/pipeline.py find work
+      - name: Narration (Kokoro)
+        if: steps.find.outputs.found == 'true' && steps.find.outputs.prerendered != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg >/dev/null
+          pip install -q "kokoro>=0.9.4" soundfile
+          V=$(python -c "import json;print(json.load(open('work/story.json')).get('voice','am_puck'))")
+          python blocky/tts.py work/story.json work/tts $V
+          mv work/tts/$V work/voice
+      - uses: actions/upload-artifact@v4
+        if: steps.find.outputs.found == 'true'
+        with:
+          name: work
+          path: work
+
+  render:
+    needs: prep
+    if: needs.prep.outputs.found == 'true' && needs.prep.outputs.prerendered != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shot: ${{ fromJson(needs.prep.outputs.shots) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: work
+          path: work
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libxi6 libxkbcommon0 libsm6 libgl1 libxxf86vm1 libxfixes3 libxrender1 libegl1 >/dev/null
+          pip install -q bpy==5.3.0 pillow numpy
+      - name: Render shot ${{ matrix.shot }}
+        run: |
+          python blocky/render_story.py work/story.json work/voice/timing.json out ${{ matrix.shot }} ${{ matrix.shot }} 67 12 2>&1 | grep -E "^shot|Error|Traceback|File|skipped" || true
+          mkdir -p seg
+          for d in out/*; do id=$(basename $d); ffmpeg -loglevel error -y -framerate 24 -i $d/%04d.jpg -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" -c:v libx264 -crf 15 -preset medium -pix_fmt yuv420p seg/$id.mp4; done
+          ls seg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seg-${{ matrix.shot }}
+          path: seg
+
+  thumb:
+    needs: prep
+    if: needs.prep.outputs.found == 'true' && needs.prep.outputs.prerendered != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: work
+          path: work
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core libxi6 libxkbcommon0 libsm6 libgl1 libxxf86vm1 libxfixes3 libxrender1 libegl1 >/dev/null
+          pip install -q bpy==5.3.0 pillow numpy
+      - run: THUMB=1 python blocky/render_story.py work/story.json work/voice/timing.json work 1 999 100 32 2>&1 | grep -E "^shot|Error|Traceback" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thumbraw
+          path: work/thumb_raw.jpg
+
+  finish:
+    needs: [prep, render, thumb]
+    if: always() && needs.prep.outputs.found == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: work
+          path: work
+      - uses: actions/download-artifact@v4
+        if: needs.prep.outputs.prerendered != 'true'
+        with:
+          pattern: seg-*
+          path: segs
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: needs.prep.outputs.prerendered != 'true'
+        continue-on-error: true
+        with:
+          name: thumbraw
+          path: work
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install -q google-api-python-client google-auth pillow numpy
+      - name: Assemble
+        if: needs.prep.outputs.prerendered != 'true'
+        run: |
+          set -e
+          want=$(python -c "import json;print(len(json.load(open('work/story.json'))['lines']))")
+          have=$(ls segs/*.mp4 2>/dev/null | wc -l)
+          if [ "$have" -lt "$want" ]; then python blocky/pipeline.py fail work "only $have of $want shots rendered"; exit 1; fi
+          python blocky/pipeline.py music work || true
+          STORY=work/story.json python blocky/assemble.py segs work/voice work/music.mp3 work/final.mp4
+          ffmpeg -loglevel error -y -i work/final.mp4 -vf "fps=1/3,scale=216:-1,tile=8x3" -frames:v 1 work/preview.jpg
+          [ -f work/thumb_raw.jpg ] && python blocky/pipeline.py thumb work || true
+      - name: Upload
+        run: python blocky/pipeline.py upload work
