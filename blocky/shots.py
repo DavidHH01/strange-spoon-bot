@@ -175,10 +175,10 @@ def s6(n, W):
     m.move(n, scale=0.9)
     for c in crowd:
         c.face(f, random.choice(("shock", "amazed")))
-    cam, t = camera((0, -12, 5), (0, 6.5, 2.4), lens=45)
-    cam_move(cam, t, 0, (0, -4, 3.2), (0, 6.5, 2.2), 50)
-    cam_move(cam, t, f, (0, -6, 4), (0, 6.5, 2.6), 45)
-    cam_move(cam, t, n, (0, -14, 6.5), (0, 6.5, 4.5), 35)
+    cam, t = camera((0, -2.5, 3.2), (0, 6.5, 2.4), lens=45)
+    cam_move(cam, t, 0, (0, -2.0, 3.0), (0, 6.5, 2.2), 50)
+    cam_move(cam, t, f, (0, -2.5, 3.6), (0, 6.5, 2.6), 45)
+    cam_move(cam, t, n, (0, -2.8, 5.5), (0, 6.5, 4.6), 30)
 
 
 def s7(n, W):
@@ -309,9 +309,9 @@ def s13(n, W):
     k.move(int(n * 0.7) + 2, rot=-30)
     cyl("kmic", 0.08, 0.9, (1.6, -0.8, 2.6), hexc("222222"), parent=k.root, rot=(60, 0, 0))
     k.pose(int(n * 0.72), arms=(0, 70), arms_side=(0, 10))
-    cam, t = camera((15, -7, 4.8), (8, 2, 4), lens=30)
-    cam_move(cam, t, 0, (15, -7, 4.8), (9, 1, 3.8))
-    cam_move(cam, t, n, (10, -5, 4.8), (3, 5, 5), 30)
+    cam, t = camera((17, 0, 4.5), (9, 1, 3.8), lens=30)
+    cam_move(cam, t, 0, (17, 0, 4.5), (9, 1, 3.8))
+    cam_move(cam, t, n, (11, -1.5, 4.8), (3, 5, 5), 30)
 
 
 def s14(n, W):

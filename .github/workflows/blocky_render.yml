@@ -6,18 +6,29 @@ on:
 permissions:
   contents: write
 jobs:
-  render:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    outputs:
+      chunks: ${{ steps.m.outputs.chunks }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        run: echo "chunks=$(grep -E '^[0-9]+ [0-9]+$' blocky/render_go.txt | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
     strategy:
       matrix:
-        chunk: ["1 3", "4 6", "7 9", "10 12", "13 15", "16 18"]
+        chunk: ${{ fromJson(needs.plan.outputs.chunks) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -q bpy==5.3.0 pillow numpy && sudo apt-get install -y ffmpeg fonts-dejavu-core >/dev/null
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libxi6 libxkbcommon0 libsm6 libgl1 libxxf86vm1 libxfixes3 libxrender1 libegl1 >/dev/null
+          pip install -q bpy==5.3.0 pillow numpy
       - name: Render
         run: |
           set -- ${{ matrix.chunk }}
@@ -34,6 +45,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: segs
@@ -41,7 +54,5 @@ jobs:
       - run: |
           git config user.name "bot"; git config user.email "bot@users.noreply.github.com"
           mkdir -p /tmp/o && cp segs/*.mp4 /tmp/o/
-          git checkout --orphan blocky-render
-          git rm -rq --cached . >/dev/null 2>&1 || true
-          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
-          mkdir render && cp /tmp/o/*.mp4 render/ && git add render && git commit -qm "render" && git push -f origin blocky-render
+          if git ls-remote --exit-code origin blocky-render >/dev/null; then git fetch origin blocky-render && git checkout -B blocky-render origin/blocky-render; else git checkout --orphan blocky-render; git rm -rq --cached . >/dev/null 2>&1 || true; find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +; fi
+          mkdir -p render && cp /tmp/o/*.mp4 render/ && git add render && git commit -qm "render" && git push -f origin blocky-render
