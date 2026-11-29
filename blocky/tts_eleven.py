@@ -74,7 +74,7 @@ def main():
     except Exception as e:
         print("subscription:", e)
     want = sys.argv[3:]
-    by = {v["name"].lower(): v for v in vs} | {v["voice_id"]: v for v in vs}
+    by = {v["name"].split()[0].lower(): v for v in vs} | {v["voice_id"]: v for v in vs}
     if not want:
         want = [v["name"] for v in vs if v.get("labels", {}).get("gender") == "male"
                 and v.get("labels", {}).get("age") in ("young", "middle_aged", "middle aged")][:3]
