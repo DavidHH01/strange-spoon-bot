@@ -37,7 +37,14 @@ def find(work):
     drive, _ = bot.google_services()
     pending, _ = folders(drive)
     now = dt.datetime.now(dt.timezone.utc)
-    horizon = now + dt.timedelta(hours=float(os.environ.get("HORIZON_H", "40")))
+    h = float(os.environ.get("HORIZON_H", "40"))
+    try:  # a manual run can look further ahead: "horizon 72" in blocky/daily_go.txt
+        for ln in (HERE / "daily_go.txt").read_text().splitlines():
+            if ln.startswith("horizon "):
+                h = float(ln.split()[1])
+    except Exception:
+        pass
+    horizon = now + dt.timedelta(hours=h)
     best = None
     for f in sorted(bot.drive_list(drive, pending, "mimeType = 'application/vnd.google-apps.folder'"),
                     key=lambda x: x["name"]):
