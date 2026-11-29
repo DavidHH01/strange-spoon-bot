@@ -26,7 +26,7 @@ def read_wav(p):
 
 
 def caption(word, scale=1.0):
-    f = ImageFont.truetype(FONT, int(118 * scale))
+    f = ImageFont.truetype(FONT, int(132 * scale))
     word = word.strip(",.;:!?\"").upper() if len(word) > 1 else word.upper()
     d = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     b = d.textbbox((0, 0), word, font=f, stroke_width=int(12 * scale))
@@ -34,6 +34,29 @@ def caption(word, scale=1.0):
     ImageDraw.Draw(im).text((10 - b[0], 10 - b[1]), word, font=f, fill=(255, 230, 0), stroke_width=int(12 * scale),
                             stroke_fill=(0, 0, 0))
     return im
+
+
+SFX = [(1, "shrink", "pop", 0), (5, "weird", "sting", 0), (6, "started", "rise", 0), (7, "taller", "rise", 0),
+       (10, "giant", "sting", 0), (11, "stretched", "rise", 0), (15, "shrank", "pop", 0), (16, "and", "pop", 0),
+       (16, "shrank", "pop", 8), (16, "until", "popbig", 0), (18, "height", "pop", 6)]
+
+
+def synth(kind, sr=24000):
+    def sweep(f0, f1, dur, decay):
+        t = np.arange(int(dur * sr)) / sr
+        f = f0 + (f1 - f0) * t / dur
+        return np.sin(2 * np.pi * np.cumsum(f) / sr) * np.exp(-t * decay)
+    if kind == "pop":
+        return 0.7 * sweep(1100, 280, 0.16, 18)
+    if kind == "popbig":
+        return 0.8 * np.concatenate([sweep(1300, 200, 0.3, 8), sweep(900, 120, 0.25, 10)])
+    if kind == "rise":
+        a = sweep(180, 900, 0.7, 1.5)
+        return 0.45 * a * np.linspace(0.3, 1, len(a))
+    if kind == "sting":
+        t = np.arange(int(1.0 * sr)) / sr
+        return 0.35 * sum(np.sin(2 * np.pi * f * t) for f in (110, 131, 156)) / 3 * np.exp(-t * 2.5)
+    return np.zeros(1)
 
 
 def main():
@@ -54,7 +77,16 @@ def main():
         a, sr = read_wav(os.path.join(voice, f"{i:02d}.wav"))
         o = int(starts[i] / FPS * sr)
         vo[o:o + len(a)] += a[: len(vo) - o]
-    vo = vo / max(1e-6, np.abs(vo).max()) * 0.9
+    vo = vo / max(1e-6, np.abs(vo).max()) * 0.85
+    words_by = {m["id"]: m["words"] for m in timing}
+    for sid, word, kind, off in SFX:
+        for x in words_by.get(sid, []):
+            if x["w"].lower().strip(".,!?").startswith(word):
+                o = int((starts[sid] / FPS + x["s"] + off / FPS) * sr)
+                a = synth(kind, sr)
+                vo[o:o + len(a)] += a[: max(0, len(vo) - o)]
+                break
+    vo = np.clip(vo, -1, 1)
     tmp = os.path.join(os.path.dirname(out) or ".", "_vo.wav")
     with wave.open(tmp, "w") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
