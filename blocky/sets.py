@@ -70,8 +70,8 @@ def street(seed=1, houses=True, crowd=0, night=False):
                 box("fencebar", (w + 3, 0.2, 0.25), (x, sgn * 12.2, 1.2), hexc("ffffff"), 0.03)
                 x += w + 4
     for x in range(-60, 61, 20):
-        cyl("lamp", 0.15, 6, (x, -6.6, 3), hexc("333333"))
-        ball("lampball", 0.45, (x, -6.6, 6.1), hexc("fff4c2"), m=mat(hexc("fff4c2"), emit=4 if night else 0.5))
+        cyl("lamp", 0.15, 6, (x + 10, -11.2, 3), hexc("333333"))
+        ball("lampball", 0.45, (x + 10, -11.2, 6.1), hexc("fff4c2"), m=mat(hexc("fff4c2"), emit=4 if night else 0.5))
 
 
 def stage_square(seed=2, banner_text="NEW PARK!", crowd_n=24, podium=True):
