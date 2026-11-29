@@ -25,13 +25,19 @@ def read_wav(p):
     return a, sr
 
 
-def caption(word, scale=1.0):
-    f = ImageFont.truetype(FONT, int(132 * scale))
+def caption(word, scale=1.0, max_w=W - 120):
     word = word.strip(",.;:!?\"").upper() if len(word) > 1 else word.upper()
-    d = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    b = d.textbbox((0, 0), word, font=f, stroke_width=int(12 * scale))
+    size = 132
+    while True:
+        f = ImageFont.truetype(FONT, int(size * scale))
+        d = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+        st = int(12 * scale * size / 132)
+        b = d.textbbox((0, 0), word, font=f, stroke_width=st)
+        if b[2] - b[0] <= max_w or size <= 50:
+            break
+        size -= 6
     im = Image.new("RGBA", (b[2] - b[0] + 20, b[3] - b[1] + 20), (0, 0, 0, 0))
-    ImageDraw.Draw(im).text((10 - b[0], 10 - b[1]), word, font=f, fill=(255, 230, 0), stroke_width=int(12 * scale),
+    ImageDraw.Draw(im).text((10 - b[0], 10 - b[1]), word, font=f, fill=(255, 230, 0), stroke_width=st,
                             stroke_fill=(0, 0, 0))
     return im
 

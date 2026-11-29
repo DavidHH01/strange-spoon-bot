@@ -16,6 +16,4 @@
 16 16
 17 17
 18 18
-voice blocky/voice_will
-# retry Sun Nov 29 14:39:02 CET 2026
-# retry2 Sun Nov 29 14:39:34 CET 2026
+voice blocky/voice

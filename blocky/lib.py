@@ -45,7 +45,7 @@ def reset(engine="BLENDER_EEVEE", res=(1080, 1920), scale=50, samples=16):
         sc.cycles.transparent_max_bounces = 2
         sc.cycles.use_adaptive_sampling = True
         sc.cycles.adaptive_threshold = 0.05
-        sc.render.use_persistent_data = True
+        sc.render.use_persistent_data = False   # True made random parts render pure black
     world = bpy.data.worlds.new("W")
     sc.world = world
     world.use_nodes = True
