@@ -646,7 +646,7 @@ def _camera(c, actors, setname, n, W):
         t0 = t1 - right * sgn * dist * 0.25
     elif move == "tilt_up":
         p0 = p1
-        t0 = t1 - Vector((0, 0, max(2.0, dist * 0.5)))
+        t0 = t1 - Vector((0, 0, min(2.2, max(1.2, dist * 0.2))))
     elif move == "orbit":
         p0 = _cam_pos(target, fwd, right, dist, -25 if frm == "front" else frm)
         p1 = _cam_pos(target, fwd, right, dist, 25)
