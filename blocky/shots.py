@@ -195,12 +195,13 @@ def s7(n, W):
         for j, ff in enumerate(range(f + i % 4, n, 8)):
             c.move(ff, loc=(base.x, base.y, base.z + (0.9 if j % 2 == 0 else 0)))
             c.pose(ff, arms=(0, 0), arms_side=(150, 150) if j % 2 == 0 else (120, 120))
-    k = kid((14, -2, 0.2), 230, "worried")
+    k = kid((20, -1, 0.2), 25, "worried")
     k.face(at(W, "honest", int(n * 0.8)), "smug")
-    cam, t = camera((-14, 9, 7), (0, -6, 3), lens=26)
-    cam_move(cam, t, 0, (-15, 10, 7.5), (-2, -6, 4))
-    cam_move(cam, t, at(W, "honest", int(n * 0.75)), (-12, 7, 7), (2, -6, 4), 26)
-    cam_move(cam, t, n, (12, -6, 4.8), (14, -2, 4.3), 45)
+    cam, t = camera((1.5, 13, 13), (0, -8, 2), lens=24)
+    cam_move(cam, t, 0, (1.5, 13, 12), (0, -8, 2.5))
+    cam_move(cam, t, at(W, "honest", int(n * 0.75)) - 1, (2, 12, 14), (0, -8, 2), 24)
+    cam_move(cam, t, at(W, "honest", int(n * 0.75)), (25, -6.5, 4.6), (20, -1, 4.3), 40)
+    cam_move(cam, t, n, (24.5, -6, 4.6), (20, -1, 4.3), 46)
 
 
 def s8(n, W):
@@ -239,6 +240,7 @@ def s10(n, W):
     sky(top=(0.02, 0.02, 0.05), horizon=(0.05, 0.05, 0.1), strength=0.3)
     sets.factory_inside()
     k = kid((-5, -2, 0), 20, "amazed")
+    point((-7, -7, 7), 1500, (1, 0.85, 0.7), 2)
     f = at(W, "giant", int(n * 0.3))
     k.face(f, "shock")
     k.pose(f, arms=(0, 0), arms_side=(60, 60))
@@ -263,8 +265,9 @@ def s11(n, W):
     cam, t = camera((-3, -9, 4), (0, 6.5, 3), lens=34)
     cam_move(cam, t, 0, (-3, -9, 4), (0, 6.5, 2.5))
     cam_move(cam, t, int(n * 0.6), (-2, -8, 4), (0, 6.5, 4.5))
-    cam_move(cam, t, f, (-12, -6, 4.5), (-10, 2, 4.2), 40)
-    cam_move(cam, t, n, (-12.5, -5, 4.5), (-10, 2, 4.4), 48)
+    cam_move(cam, t, f - 1, (-2, -8, 4), (0, 6.5, 4.5))
+    cam_move(cam, t, f, (-3.4, -0.4, 4.6), (-10, 2, 4.4), 40)
+    cam_move(cam, t, n, (-4.2, -0.1, 4.5), (-10, 2, 4.4), 46)
 
 
 def s12(n, W):
