@@ -71,8 +71,13 @@ def find(work):
     t, f, st = best
     (work / "story.json").write_text(json.dumps(st))
     names = {x["name"].lower(): x for x in bot.drive_list(drive, f["id"])}
-    pre = "final.mp4" in names
-    if pre:  # rendered elsewhere: just upload it
+    pre = "final.mp4" in names or bool(st.get("prebuilt_url"))
+    if st.get("prebuilt_url"):  # rendered elsewhere and stored in the repo
+        import urllib.request
+        urllib.request.urlretrieve(st["prebuilt_url"], work / "final.mp4")
+        if "thumbnail.jpg" in names:
+            bot.drive_download(drive, names["thumbnail.jpg"], work / "thumbnail.jpg")
+    elif pre:  # rendered elsewhere: just upload it
         bot.drive_download(drive, names["final.mp4"], work / "final.mp4")
         if "thumbnail.jpg" in names:
             bot.drive_download(drive, names["thumbnail.jpg"], work / "thumbnail.jpg")
