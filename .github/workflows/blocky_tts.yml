@@ -1,0 +1,20 @@
+name: Blocky TTS test
+on:
+  push:
+    branches: [main]
+    paths: ["blocky/tts.py", "blocky/test_story.json"]
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get install -y espeak-ng >/dev/null && pip install -q "kokoro>=0.9.4" soundfile
+      - run: python blocky/tts.py blocky/test_story.json tts_out am_puck am_michael am_eric am_liam
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tts
+          path: tts_out
