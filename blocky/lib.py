@@ -343,8 +343,10 @@ class Char:
 
     def pose(self, f, arms=(0, 0), arms_side=(0, 0), legs=(0, 0), head=(0, 0, 0), lean=0):
         """arms: forward angle (deg, + raises forward), arms_side: outward angle (deg, + away from body)."""
-        self.key_rot(self.arm_l, f, arms[0], -arms_side[0], 0)
-        self.key_rot(self.arm_r, f, arms[1], arms_side[1], 0)
+        # the character faces -y: a negative x rotation swings the arm forward,
+        # +y on the left arm / -y on the right arm swings it outward
+        self.key_rot(self.arm_l, f, -arms[0], arms_side[0], 0)
+        self.key_rot(self.arm_r, f, -arms[1], -arms_side[1], 0)
         self.key_rot(self.leg_l, f, legs[0], 0, 0)
         self.key_rot(self.leg_r, f, legs[1], 0, 0)
         self.key_rot(self.neck, f, *head)
