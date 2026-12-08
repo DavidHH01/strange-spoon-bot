@@ -278,6 +278,42 @@ def prop(p, setname, i):
         for x in (-0.7, 0.7):
             for y in (-0.7, 0.7):
                 box("leg", (0.2, 0.2, 1.5), (x, y, 0.75), col, 0.03, P)
+    elif t in ("xmas_tree", "christmas_tree"):
+        for k, (r, z) in enumerate(((1.6, 1.2), (1.25, 2.4), (0.9, 3.5))):
+            bpy.ops.mesh.primitive_cone_add(radius1=r, depth=1.6, location=(0, 0, z))
+            o = bpy.context.active_object; o.parent = P; o.data.materials.append(mat(hexc("2d6a4f")))
+        cyl("trunk", 0.25, 0.6, (0, 0, 0.3), hexc("6d4c41"), parent=P)
+        for k in range(10):
+            a = k * 1.3
+            ball("ornament", 0.14, (math.cos(a) * (1.3 - k * 0.09), math.sin(a) * (1.3 - k * 0.09), 0.9 + k * 0.28),
+                 hexc(("e63946", "ffd60a", "3a86ff")[k % 3]), parent=P, m=mat(hexc(("e63946", "ffd60a", "3a86ff")[k % 3]), emit=1.5))
+        ball("star", 0.25, (0, 0, 4.4), hexc("ffd60a"), parent=P, m=mat(hexc("ffd60a"), emit=4))
+    elif t == "snowman":
+        for r, z in ((0.9, 0.85), (0.65, 2.2), (0.45, 3.2)):
+            ball("snow", r, (0, 0, z), hexc("f8f9fa"), parent=P)
+        bpy.ops.mesh.primitive_cone_add(radius1=0.1, depth=0.5, location=(0, -0.6, 3.2), rotation=(math.radians(90), 0, 0))
+        o = bpy.context.active_object; o.parent = P; o.data.materials.append(mat(hexc("f77f00")))
+    elif t == "present_pile":
+        for k in range(5):
+            box("gift", (1.0, 1.0, 0.8), ((k % 3 - 1) * 1.1, (k // 3) * 0.9, 0.4 + (k // 3) * 0.0),
+                hexc(sets.SHIRTS[k % len(sets.SHIRTS)]), 0.06, P)
+    elif t == "rocket":
+        cyl("body", 0.7, 4, (0, 0, 2.5), hexc("f1faee"), parent=P)
+        bpy.ops.mesh.primitive_cone_add(radius1=0.7, depth=1.4, location=(0, 0, 5.2))
+        o = bpy.context.active_object; o.parent = P; o.data.materials.append(mat(hexc("e63946")))
+        for a in (0, 120, 240):
+            box("fin", (0.12, 1.0, 1.2), (math.sin(math.radians(a)) * 0.8, math.cos(math.radians(a)) * 0.8, 0.9), hexc("e63946"), 0.03, P, rot=(0, 0, -a))
+    elif t in ("dog", "cat", "pet"):
+        c2 = col if isinstance(p.get("color"), str) else hexc("c68642" if t == "dog" else "6c757d")
+        box("body", (1.6, 0.8, 0.8), (0, 0, 0.9), c2, 0.2, P)
+        box("head", (0.8, 0.8, 0.8), (0.95, 0, 1.4), c2, 0.2, P)
+        for x in (-0.55, 0.55):
+            for y in (-0.25, 0.25):
+                box("leg", (0.25, 0.25, 0.6), (x, y, 0.3), c2, 0.05, P)
+        for y in (-0.22, 0.22):
+            box("ear", (0.2, 0.15, 0.35 if t == "cat" else 0.25), (0.85, y, 1.9), c2, 0.03, P)
+            ball("eye", 0.07, (1.36, y * 0.8, 1.5), hexc("111111"), parent=P)
+        box("tail", (0.8, 0.15, 0.15), (-1.1, 0, 1.3), c2, 0.05, P, rot=(0, -35, 0))
     elif t == "tree":
         sets.tree(pos.x, pos.y, s)
     elif t == "sign":
@@ -304,6 +340,11 @@ def build(spec, cast, n, W):
     time = spec.get("time", "day")
     opts = spec.get("set_opts", {}) or {}
     res = SETS[setname]["build"](opts, time)
+    if opts.get("snow") and setname not in INDOOR:
+        for o in bpy.data.objects:
+            if o.name.startswith(("ground", "leaves", "roof")) and o.type == "MESH":
+                o.data.materials.clear()
+                o.data.materials.append(mat(hexc("f1f5f9") if o.name.startswith("ground") else hexc("e9f1f7")))
     crowd = []
     if isinstance(res, tuple):
         for r in res:
@@ -354,7 +395,9 @@ def build(spec, cast, n, W):
 
     # speaker lip flap
     sp = spec.get("speaker")
-    if sp in actors:
+    if isinstance(sp, list):
+        sp = sp[0] if sp else None
+    if isinstance(sp, str) and sp in actors:
         base = actors[sp].faces and actors[sp].expr
         for w, s, e in W:
             actors[sp].face(s, "talk")
@@ -409,7 +452,7 @@ def _face_rot(face, fwd, right, ch, actors):
         return facing_rot(-right * 0.8 + fwd * 0.3)
     if face == "right":
         return facing_rot(right * 0.8 + fwd * 0.3)
-    if face in actors:
+    if isinstance(face, str) and face in actors:
         d = actors[face].root.location - ch.root.location
         d.z = 0
         if d.length > 0.01:
@@ -419,6 +462,12 @@ def _face_rot(face, fwd, right, ch, actors):
 
 def _do(d, actors, props, setname, n, W, rng):
     who = d.get("who")
+    if isinstance(who, list):
+        for w in who:
+            _do(dict(d, who=w), actors, props, setname, n, W, rng)
+        return
+    if not isinstance(who, str):
+        return
     act = str(d.get("act", ""))
     f = word_frame(W, n, d, 0.0)
     f = max(0, min(n - 2, f))
@@ -663,7 +712,9 @@ def _camera(c, actors, setname, n, W):
     cam_move(cam, tgt, n - 1, tuple(p1), tuple(t1), 50 if move == "zoom_in" else lens)
     # optional cut to a second framing on a word
     cut = c.get("cut")
-    if isinstance(cut, dict) and (cut.get("on") in actors or isinstance(cut.get("on"), list)):
+    if isinstance(cut, dict) and isinstance(cut.get("on"), list):
+        cut = dict(cut, on=next((o for o in cut["on"] if isinstance(o, str) and o in actors), None))
+    if isinstance(cut, dict) and isinstance(cut.get("on"), str) and cut.get("on") in actors:
         fc = word_frame(W, n, cut, 0.6)
         sub = dict(cut)
         sub.pop("cut", None)
@@ -681,7 +732,7 @@ def _cam_target_for(c, actors, setname):
     fwd, right = basis(zone)
     on = c.get("on")
     frame = c.get("frame", "close")
-    if on in actors:
+    if isinstance(on, str) and on in actors:
         dist, hk = FRAMES.get(frame, FRAMES["medium"])
         ch = actors[on]
         dist *= max(0.15, ch.base_scale * max(ch.height_k, 1.0))

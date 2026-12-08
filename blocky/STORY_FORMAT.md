@@ -39,7 +39,7 @@ Presets: `kid` (protagonist), `girl`, `dad`, `mom`, `grandma`, `grandpa`, `mayor
  "camera": {"frame": "medium", "on": "kid", "from": "front", "move": "push_in",
             "cut": {"word": "plan", "on": "kid", "frame": "close"}}}
 ```
-* **set** (`time`: day|sunset|night; outdoor sets only): `street` (houses, sidewalk), `square` (stage with podium +
+* **set** (`time`: day|sunset|night; outdoor sets only; `set_opts.snow: true` turns an outdoor set wintry): `street` (houses, sidewalk), `square` (stage with podium +
   `zone: "stage"` / `"plaza"`; `set_opts.banner` text, `set_opts.crowd` 0-32 people facing the stage), `park`,
   `kitchen` (`zone: "counter"` = on the counter top, for tiny characters/props), `factory_out`, `factory_in`
   (big glowing machine; `zone: "machine"` = on its platform), `bedroom` (`zone: "bed"`), `classroom`,
@@ -59,7 +59,7 @@ Presets: `kid` (protagonist), `girl`, `dad`, `mom`, `grandma`, `grandpa`, `mayor
     `vanish`, `appear`
   - on props (by `id`): `move_to` (x, d, z, dur), `grow`/`shrink` (to), `vanish`, `appear`, `spin`
 * **props** `type`: can, cookie, cake, gift, coin, money, trophy, phone, book, ball, balloon, car, mic, tvcamera,
-  machine, crate, table, chair, tree, sign (`text`, max 24 chars), sphere (`glow`), cylinder, box (`color`, `glow`).
+  machine, crate, table, chair, tree, xmas_tree, snowman, present_pile, rocket, dog, cat, sign (`text`, max 24 chars), sphere (`glow`), cylinder, box (`color`, `glow`).
   `size` scales it (1 = about a hand/bag; car 1 = real car).
 * **camera** `frame`: close (face), medium (waist up), full (whole body), wide (whole set); `on`: one actor or a list
   (2-3 actors in frame); `from`: front|left|right|high|low|over or degrees; `move`: push_in|pull_out|pan_left|

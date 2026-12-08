@@ -35,7 +35,26 @@ def main():
         random.seed(sid)
         lib._MATS.clear()
         sc = lib.reset(engine="CYCLES", scale=scale, samples=samples)
-        S.build(lines[sid].get("shot", {}), story.get("cast", {}), n, W)
+        try:
+            S.build(lines[sid].get("shot", {}), story.get("cast", {}), n, W)
+        except Exception as e:  # never lose a shot: fall back to a simpler version of it
+            import traceback; traceback.print_exc()
+            print(f"shot {sid}: simplified after error: {e}", flush=True)
+            sp = dict(lines[sid].get("shot", {}) or {})
+            for k in ("do", "fx", "crowd"):
+                sp.pop(k, None)
+            cam = sp.get("camera") if isinstance(sp.get("camera"), dict) else {}
+            sp["camera"] = {k: v for k, v in cam.items() if k in ("frame", "from", "move") and isinstance(v, str)}
+            lib._MATS.clear()
+            sc = lib.reset(engine="CYCLES", scale=scale, samples=samples)
+            try:
+                S.build(sp, story.get("cast", {}), n, W)
+            except Exception as e2:
+                print(f"shot {sid}: plain fallback after error: {e2}", flush=True)
+                lib._MATS.clear()
+                sc = lib.reset(engine="CYCLES", scale=scale, samples=samples)
+                S.build({"set": sp.get("set", "street"), "actors": [{"who": "kid", "x": 0, "d": 0.3}],
+                         "speaker": "kid", "camera": {"frame": "medium", "on": "kid"}}, story.get("cast", {}), n, W)
         lib.ease_all()
         sc.frame_start, sc.frame_end = 0, n - 1
         d = os.path.join(out, f"{sid:02d}")
