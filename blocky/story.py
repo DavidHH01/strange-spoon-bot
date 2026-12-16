@@ -418,7 +418,7 @@ def build(spec, cast, n, W):
             print("action skipped:", d, e)
 
     # camera
-    cam = _camera(spec.get("camera") or {}, actors, setname, n, W)
+    cam = _camera(spec.get("camera") or {}, actors, setname, n, W, speaker=sp if isinstance(sp, str) else None)
 
     for fx in (spec.get("fx") or [])[:6]:
         f = word_frame(W, n, fx, 0.5)
@@ -479,6 +479,8 @@ def _do(d, actors, props, setname, n, W, rng):
     ch = actors.get(who)
     if not ch:
         return
+    if act in ("walk_to", "run_to", "shrink", "grow", "pop", "vanish", "appear", "jump", "cheer_jump", "fall", "spin"):
+        ch.dynamic = True
     a = EXPR_ALIAS.get(act, act)
     if a in EXPRS:
         ch.face(f, a)
@@ -651,7 +653,7 @@ def _avoid(p, setname):
     return p
 
 
-def _camera(c, actors, setname, n, W):
+def _camera(c, actors, setname, n, W, speaker=None):
     zone = zone_of(setname, c.get("zone", ""))
     fwd, right = basis(zone)
     frame = c.get("frame", "medium")
@@ -724,7 +726,61 @@ def _camera(c, actors, setname, n, W):
             cam_move(cam, tgt, max(0, fc - 1), tuple(cam.location), tuple(tgt.location))
             cam_move(cam, tgt, fc, tuple(pc), tuple(tc), lc)
             cam_move(cam, tgt, n - 1, tuple(pc + (pc - tc).normalized() * -0.6), tuple(tc), lc)
+    elif c.get("cuts", True) and n >= 64:
+        _auto_cuts(cam, tgt, actors, setname, n, W, speaker, (p0, t0, p1, t1, lens), fwd, right, dist, frm)
     return cam
+
+
+def _auto_cuts(cam, tgt, actors, setname, n, W, speaker, base, fwd, right, dist, frm):
+    """Fast editing: split a long shot into 2-3 framings, cutting on word starts.
+    Variants: the planned framing, a close-up of the speaker, a reaction shot of another actor, another angle."""
+    p0, t0, p1, t1, lens = base
+    still = [k for k, ch in actors.items() if not getattr(ch, "dynamic", False)]
+    pieces = 2 if n < 110 else 3
+    starts = [w[1] for w in W if 12 < w[1] < n - 22]
+    cuts = []
+    for k in range(1, pieces):
+        ideal = n * k / pieces
+        if starts:
+            f = min(starts, key=lambda x: abs(x - ideal))
+            if all(abs(f - c) >= 26 for c in cuts) and f >= 26 and n - f >= 22:
+                cuts.append(f)
+    if not cuts:
+        return
+    options = []
+    sp = speaker if speaker in still else (still[0] if still else None)
+    if sp:
+        options.append(("close", sp))
+    others = [k for k in still if k != sp]
+    if others:
+        options.append(("medium", others[0]))
+    options.append(("alt", None))
+    bounds = [0] + sorted(cuts) + [n]
+
+    def lerp(a, b, x):
+        return a + (b - a) * x
+
+    for i in range(len(bounds) - 1):
+        s, e = bounds[i], bounds[i + 1] - 1
+        if i == 0:   # planned framing, its move squeezed into the first piece
+            q0, r0, q1, r1, L = p0, t0, lerp(p0, p1, 0.6), lerp(t0, t1, 0.6), lens
+        else:
+            kind, who = options[(i - 1) % len(options)]
+            got = None
+            if who:
+                got = _cam_target_for({"on": who, "frame": kind, "from": "front"}, actors, setname)
+            if got:
+                pc, tc, L = got
+                q0, r0 = pc, tc
+                q1, r1 = pc + (tc - pc).normalized() * min(0.8, (tc - pc).length * 0.12), tc
+            else:   # same subject from 30 degrees to the side, a bit closer
+                side = 30 if i % 2 else -30
+                q0 = _avoid(_cam_pos(t1, fwd, right, dist * 0.85, side), setname)
+                q1 = _avoid(_cam_pos(t1, fwd, right, dist * 0.78, side * 0.8), setname)
+                r0 = r1 = t1
+                L = lens
+        cam_move(cam, tgt, s, tuple(q0), tuple(r0), L)
+        cam_move(cam, tgt, max(s + 1, e), tuple(q1), tuple(r1), L)
 
 
 def _cam_target_for(c, actors, setname):

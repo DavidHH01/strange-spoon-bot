@@ -142,9 +142,29 @@ def main():
     cache = {}
     # ---- video: decode concatenated shots, draw captions, encode
     lst = os.path.join(os.path.dirname(out) or ".", "_list.txt")
+    seg_path = {i: os.path.abspath(os.path.join(segs, f"{i:02d}.mp4")) for i in ids}
+    # Cold open: line 1 is narrated over the story's most spectacular shot (the hook / thumbnail line),
+    # so the first second already shows the payoff. That shot still plays again later in its place.
+    hook = None
+    if os.environ.get("STORY") and os.environ.get("HOOK", "1") != "0":
+        st = json.load(open(os.environ["STORY"]))
+        hook = st.get("hook_line") or (st.get("thumbnail") or {}).get("line")
+    try:
+        hook = int(hook) if hook else None
+    except (TypeError, ValueError):
+        hook = None
+    if hook and hook in seg_path and ids and hook != ids[0]:
+        n1, nh = lens[ids[0]], lens[hook]
+        start = max(0, nh - n1 - 2) / FPS
+        hp = os.path.abspath(os.path.join(os.path.dirname(out) or ".", "_hook.mp4"))
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", f"{start:.3f}", "-i", seg_path[hook],
+                        "-vf", f"tpad=stop_mode=clone:stop={n1},trim=end_frame={n1},setpts=PTS-STARTPTS",
+                        "-r", str(FPS), "-an", "-c:v", "libx264", "-crf", "15", "-pix_fmt", "yuv420p", hp], check=True)
+        seg_path[ids[0]] = hp
+        print("cold open from line", hook)
     with open(lst, "w") as f:
         for i in ids:
-            f.write(f"file '{os.path.abspath(os.path.join(segs, f'{i:02d}.mp4'))}'\n")
+            f.write(f"file '{seg_path[i]}'\n")
     dec = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst,
                             "-vf", f"scale={W}:{H}:flags=lanczos", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                            stdout=subprocess.PIPE)

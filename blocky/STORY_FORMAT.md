@@ -18,6 +18,11 @@ effects, and uploads it to YouTube scheduled at `publish_at`. Full example: `blo
 }
 ```
 
+* **Cold open**: the video STARTS with the shot of `hook_line` (default: `thumbnail.line`) while line 1 is narrated,
+  so pick the most spectacular moment (something huge, flying, raining, a crowd going wild) for it; that shot plays
+  again later in its place. Line 1 should still state the rule, it now plays over the payoff ("hook first").
+* **Fast editing**: shots of 2.7 s or more are cut automatically into 2-3 framings (planned framing, close-up of the
+  speaker, reaction of another actor or another angle). Put `"cuts": false` in a shot's camera to keep one framing.
 * `lines`: 14-20 lines, 150-200 words in total (~65-80 s). One line = one shot (2-6 s). ids 1..N in order.
 * The narrator is the kid protagonist ("kid", orange hoodie with a spoon = the channel mascot) talking in first person.
 
