@@ -235,6 +235,18 @@ def prop(p, setname, i):
         box("base", (1.0, 1.0, 0.4), (0, 0, 0.2), hexc("5c4033"), 0.05, P)
         cyl("stem", 0.12, 0.8, (0, 0, 0.8), hexc("ffd60a"), parent=P, m=gm)
         cyl("cup", 0.55, 0.8, (0, 0, 1.5), hexc("ffd60a"), parent=P, m=gm)
+    elif t == "spoon":   # the magic Strange Spoon: silver, glowing bowl, sparkles
+        sm = mat(hexc("dfe6ee"), rough=0.15, metal=1.0)
+        glow = mat(hexc("c77dff"), emit=12)
+        box("handle", (0.18, 0.08, 1.5), (0, 0, 0.75), m=sm, bevel=0.04, parent=P)
+        b = ball("bowl", 0.36, (0, 0, 1.75), None, parent=P, m=sm)
+        b.scale = (1.0, 0.45, 1.3)
+        ball("glow", 0.24, (0, -0.1, 1.75), None, parent=P, m=glow)
+        for i in range(6):
+            a = i * 1.047
+            ball(f"spark{i}", 0.09, (0.7 * math.cos(a), 0, 1.75 + 0.7 * math.sin(a)), None, parent=P, m=glow, sub=1)
+        lt = point((0, -0.6, 1.8), energy=260, color=(0.75, 0.55, 1.0), radius=0.3)
+        lt.parent = P
     elif t == "phone":
         box("phone", (0.7, 0.12, 1.3), (0, 0, 0.65), hexc("222222"), 0.08, P)
         box("screen", (0.6, 0.02, 1.1), (0, -0.07, 0.65), m=mat(hexc("4cc9f0"), emit=2), bevel=0.02, parent=P)

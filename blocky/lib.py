@@ -12,6 +12,14 @@ from mathutils import Vector
 FPS = 24
 HERE = os.path.dirname(os.path.abspath(__file__))
 FACES = os.path.join(HERE, "_faces")
+# Visual style: "classic" (original), "toon" (flat matte colours + ink outlines),
+# "clay" (rounded plasticine look, soft light, fingerprint bumps, shallow focus).
+STYLE = os.environ.get("STYLE", "classic")
+
+
+def set_style(name):
+    global STYLE
+    STYLE = name or "classic"
 
 
 # ---------------------------------------------------------------- scene setup
@@ -46,6 +54,32 @@ def reset(engine="BLENDER_EEVEE", res=(1080, 1920), scale=50, samples=16):
         sc.cycles.use_adaptive_sampling = True
         sc.cycles.adaptive_threshold = 0.05
         sc.render.use_persistent_data = False   # True made random parts render pure black
+    if STYLE == "toon":
+        sc.render.use_freestyle = True
+        sc.render.line_thickness_mode = "ABSOLUTE"
+        sc.render.line_thickness = 4.0 * scale / 67
+        vl = sc.view_layers[0]
+        vl.use_freestyle = True
+        fs = vl.freestyle_settings
+        ls = fs.linesets[0] if len(fs.linesets) else fs.linesets.new("L")
+        ls.select_by_visibility = True
+        ls.select_silhouette = True
+        ls.select_border = True
+        ls.select_crease = True
+        ls.select_contour = True
+        fs.crease_angle = __import__("math").radians(120)
+        if ls.linestyle is None:
+            ls.linestyle = bpy.data.linestyles.new("Ink")
+        ls.linestyle.color = (0.04, 0.03, 0.06)
+        ls.linestyle.thickness = 4.0
+        noink = bpy.data.collections.new("NoInk")
+        sc.collection.children.link(noink)
+        ls.select_by_collection = True
+        ls.collection = noink
+        ls.collection_negation = "EXCLUSIVE"
+        sc.view_settings.look = "None"
+    if STYLE == "clay":
+        sc.view_settings.view_transform = "AgX" if "AgX" in [x.identifier for x in sc.view_settings.bl_rna.properties["view_transform"].enum_items] else "Standard"
     world = bpy.data.worlds.new("W")
     sc.world = world
     world.use_nodes = True
@@ -77,7 +111,7 @@ def sun(rot=(50, 0, 35), energy=3.5, color=(1, 0.97, 0.9), angle=8):
     d = bpy.data.lights.new("Sun", "SUN")
     d.energy = energy
     d.color = color
-    d.angle = math.radians(angle)
+    d.angle = math.radians(25 if STYLE == "clay" else (2 if STYLE == "toon" else angle))
     o = bpy.data.objects.new("Sun", d)
     o.rotation_euler = [math.radians(a) for a in rot]
     bpy.context.collection.objects.link(o)
@@ -109,6 +143,34 @@ def mat(color, rough=0.55, emit=0.0, metal=0.0, name=None):
     b.inputs["Base Color"].default_value = tuple(color[:3]) + (1,)
     b.inputs["Roughness"].default_value = rough
     b.inputs["Metallic"].default_value = metal
+    if STYLE == "toon" and not metal:   # cel shading: 2-tone toon diffuse + flat fill
+        nt = m.node_tree
+        outn = nt.nodes["Material Output"]
+        t = nt.nodes.new("ShaderNodeBsdfToon")
+        t.inputs["Color"].default_value = tuple(color[:3]) + (1,)
+        t.inputs["Size"].default_value = 0.75
+        t.inputs["Smooth"].default_value = 0.03
+        em = nt.nodes.new("ShaderNodeEmission")
+        em.inputs["Color"].default_value = tuple(color[:3]) + (1,)
+        em.inputs["Strength"].default_value = 0.28 + emit
+        add = nt.nodes.new("ShaderNodeAddShader")
+        nt.links.new(t.outputs[0], add.inputs[0])
+        nt.links.new(em.outputs[0], add.inputs[1])
+        nt.links.new(add.outputs[0], outn.inputs["Surface"])
+    if STYLE == "clay" and not metal:
+        b.inputs["Roughness"].default_value = 0.78
+        nt = m.node_tree
+        nz = nt.nodes.new("ShaderNodeTexNoise")
+        nz.inputs["Scale"].default_value = 3.5
+        nz.inputs["Detail"].default_value = 4.0
+        bump = nt.nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = 0.6
+        bump.inputs["Distance"].default_value = 0.05
+        nt.links.new(nz.outputs["Fac"], bump.inputs["Height"])
+        nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+        if "Subsurface Weight" in b.inputs:
+            b.inputs["Subsurface Weight"].default_value = 0.08
+            b.inputs["Subsurface Radius"].default_value = (0.3, 0.15, 0.1)
     if emit:
         b.inputs["Emission Color"].default_value = tuple(color[:3]) + (1,)
         b.inputs["Emission Strength"].default_value = emit
@@ -153,11 +215,17 @@ def box(name, size, loc=(0, 0, 0), color=(0.8, 0.8, 0.8), bevel=0.08, parent=Non
     bpy.ops.object.transform_apply(scale=True)
     o.location = loc
     o.rotation_euler = [math.radians(a) for a in rot]
+    if bevel and STYLE == "clay":
+        bevel = min(bevel * 3.0, min(size) * 0.3)
     if bevel:
         bv = o.modifiers.new("bev", "BEVEL")
         bv.width = bevel
         bv.segments = 3
         bv.limit_method = "NONE"
+        if STYLE == "clay":   # pillowy plasticine shapes
+            sd = o.modifiers.new("sub", "SUBSURF")
+            sd.levels = sd.render_levels = 2
+            bpy.ops.object.shade_smooth()
     o.data.materials.append(m or mat(color))
     if parent:
         o.parent = parent
@@ -198,6 +266,10 @@ def plane(name, w, h, loc, rot=(90, 0, 0), m=None, color=None, parent=None):
     o.data.materials.append(m or mat(color or (1, 1, 1)))
     if parent:
         o.parent = parent
+    if STYLE == "toon" and "NoInk" in bpy.data.collections:
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+        bpy.data.collections["NoInk"].objects.link(o)
     return o
 
 
@@ -461,6 +533,10 @@ def camera(loc, target, lens=32, name="Cam"):
     tc.up_axis = "UP_Y"
     bpy.context.scene.camera = o
     o["tgt"] = tgt.name
+    if STYLE == "clay":
+        c.dof.use_dof = True
+        c.dof.focus_object = tgt
+        c.dof.aperture_fstop = 1.2
     return o, tgt
 
 

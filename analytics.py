@@ -87,6 +87,30 @@ def main():
         lines.append(f"  {r['views']:>5}  {r['averageViewDuration']:>6}  {r['averageViewPercentage']:>7.0f}% "
                      f"{r['likes']:>5} {r['subscribersGained']:>5} {r.get('seconds', 0):>4}s {r.get('published', '?'):>16}  "
                      f"{r.get('title', r['video'])}")
+    # Viewer rule ideas: top-liked comments on the 15 most recent videos ("Comment the next rule for the spoon")
+    lines += ["", "Viewer comments (rule ideas for the spoon; most liked first):"]
+    try:
+        recent = sorted(per, key=lambda r: r.get("published", ""), reverse=True)[:15]
+        got = []
+        for r in recent:
+            try:
+                res = yt.commentThreads().list(part="snippet", videoId=r["video"], order="relevance",
+                                               maxResults=20, textFormat="plainText").execute()
+            except Exception as e:
+                if "insufficient" in str(e).lower() or "403" in str(e):
+                    raise
+                continue
+            for it in res.get("items", []):
+                c = it["snippet"]["topLevelComment"]["snippet"]
+                got.append((c.get("likeCount", 0), c.get("authorDisplayName", "?"),
+                            " ".join(c.get("textDisplay", "").split())[:200], r.get("title", r["video"])[:40]))
+        got.sort(key=lambda x: -x[0])
+        if not got:
+            lines.append("  (no comments yet)")
+        for likes, who, text, title in got[:30]:
+            lines.append(f"  [{likes} likes] {who}: {text}   (on: {title})")
+    except Exception as e:
+        lines.append(f"  comments not available: {str(e)[:200]}")
     report = "\n".join(lines)
     print(report)
 

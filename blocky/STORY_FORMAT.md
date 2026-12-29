@@ -24,6 +24,12 @@ effects, and uploads it to YouTube scheduled at `publish_at`. Full example: `blo
 * **Structure** (5 beats): the rule → life under the rule (2-3 quick examples) → "...except me" (why the kid is
   different) → the problem it causes → a twist that ECHOES OR FLIPS the opening line, so the end loops into the start.
   Last line: a twist or cliffhanger that makes people comment ("...and tomorrow is MY turn.").
+* **THE STRANGE SPOON (channel signature, every video)**: the kid owns a magic spoon (prop type `spoon`: silver,
+  glowing purple, sparkles). Each story starts because the spoon changes ONE rule of the world (the kid stirs
+  something with it, drops it, licks it, points it...). Line 1 states the new rule. The spoon must appear in
+  shot 1 and in the payoff. Last line ends with the kid asking viewers for the next rule, varied wording, e.g.
+  "Tell the spoon what to change next." When a rule comes from a viewer comment, say so in the description
+  ("Rule suggested by @name").
 * **Cold open** is OFF by default (it lowered retention). `"cold_open": true` starts the video on `hook_line`.
 * **Fast editing**: shots of 1.9 s or more are cut automatically into 2-4 framings (~1.8 s each). Put
   `"cuts": false` in a shot's camera to keep one framing.

@@ -21,6 +21,7 @@ def main():
     scale = int(sys.argv[6]) if len(sys.argv) > 6 else 50
     samples = int(sys.argv[7]) if len(sys.argv) > 7 else 10
     fr = frames(meta)
+    lib.set_style(os.environ.get("STYLE") or story.get("style"))
     import story as S
     lines = {l["id"]: l for l in story["lines"]}
     thumb = os.environ.get("THUMB")
