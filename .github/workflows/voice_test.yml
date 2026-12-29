@@ -2,7 +2,7 @@ name: Voice test
 on:
   push:
     branches: [main]
-    paths: ["blocky/voicetest/**", ".github/workflows/voice_test.yml"]
+    paths: ["blocky/voicetest/**", "blocky/tts_chatter.py", ".github/workflows/voice_test.yml"]
 permissions:
   contents: write
 jobs:
@@ -17,14 +17,13 @@ jobs:
       - run: sudo apt-get install -y espeak-ng ffmpeg >/dev/null
       - name: Chatterbox
         run: |
-          pip install -q chatterbox-tts kokoro==0.9.4 soundfile
-          mkdir -p out && python blocky/voicetest/gen.py
+          pip install -q chatterbox-tts faster-whisper
+          python blocky/tts_chatter.py blocky/test_story.json out
       - name: Publish
         run: |
-          for f in out/*.wav; do ffmpeg -loglevel error -y -i $f -b:a 128k ${f%.wav}.mp3; done
           git config user.name "bot"; git config user.email "bot@users.noreply.github.com"
-          mkdir -p /tmp/o && cp out/*.mp3 /tmp/o/
+          mkdir -p /tmp/o && cp out/*.wav out/timing.json /tmp/o/
           git checkout -B voice-test
           git rm -rq --cached . >/dev/null 2>&1 || true
           find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
-          cp /tmp/o/*.mp3 . && git add *.mp3 && git commit -qm "voice test" && git push -f origin voice-test
+          cp /tmp/o/* . && git add . && git commit -qm "voice test" && git push -f origin voice-test
