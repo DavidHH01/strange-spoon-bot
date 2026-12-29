@@ -3,8 +3,9 @@ name: Blocky daily story
 # Picks the next story.json from Drive > Blocky > Pending (publish_at within 40 h), narrates it,
 # renders every line on its own runner, assembles, uploads to YouTube scheduled and moves the folder.
 on:
-  schedule:
-    - cron: "17 3,9,15,21 * * *"
+  # Paused 2026-12-30: the channel moved to the anime style (anime_daily.yml)
+  # schedule:
+  #   - cron: "17 3,9,15,21 * * *"
   push:
     branches: [main]
     paths: ["blocky/daily_go.txt"]

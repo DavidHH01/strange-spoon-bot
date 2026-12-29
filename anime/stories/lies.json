@@ -1,5 +1,24 @@
 {
- "title": "My spoon made every lie come true",
+ "style": "anime",
+ "title": "My spoon makes every lie come true. I told 3.",
+ "publish_at": "2026-12-30T18:00:00+01:00",
+ "mood": "funny",
+ "description": "My magic spoon turned every lie into the truth... and then a giant cat ate my homework.\nWhat lie would fix this? Tell me in the comments!\nComment the next rule for the Strange Spoon!\n\n#shorts #animation #story #anime #funny #cartoon",
+ "tags": [
+  "animated story",
+  "anime",
+  "funny story",
+  "cartoon",
+  "magic spoon",
+  "giant cat",
+  "strange spoon"
+ ],
+ "thumbnail": {
+  "line": 9,
+  "at": 0.7,
+  "top": "EVERY LIE",
+  "bottom": "COMES TRUE"
+ },
  "lines": [
   {
    "id": 1,

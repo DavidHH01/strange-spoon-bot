@@ -1,0 +1,45 @@
+name: Channel banner
+on:
+  push:
+    branches: [main]
+    paths: ["anime/brand/upload.txt"]
+permissions:
+  contents: write
+jobs:
+  banner:
+    runs-on: ubuntu-latest
+    env:
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+      DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install -q google-api-python-client google-auth pillow numpy
+      - run: |
+          python - <<'PY'
+          import os, sys, urllib.request
+          sys.path.insert(0, ".")
+          import bot
+          from googleapiclient.http import MediaFileUpload
+          drive, yt = bot.google_services()
+          ch = yt.channels().list(part="snippet,brandingSettings", mine=True).execute()["items"][0]
+          bs = ch["brandingSettings"]
+          print("channel:", ch["snippet"]["title"], "| description:", len(bs["channel"].get("description", "")), "chars")
+          def keep(url, name):          # back up the current art before replacing it
+              try:
+                  urllib.request.urlretrieve(url, name)
+                  drive.files().create(body={"name": name, "parents": [os.environ["DRIVE_FOLDER_ID"]]}, media_body=MediaFileUpload(name, mimetype="image/jpeg"), fields="id", supportsAllDrives=True).execute()
+                  print("backed up", name)
+              except Exception as e: print("backup failed", name, type(e).__name__, str(e)[:150]); raise
+          old = bs.get("image", {}).get("bannerExternalUrl")
+          if old: keep(old + "=w2560", "old_banner_2026-12-30.jpg")
+          keep(ch["snippet"]["thumbnails"]["high"]["url"], "old_logo_2026-12-30.jpg")
+          url = yt.channelBanners().insert(media_body=MediaFileUpload("anime/brand/banner.png", mimetype="image/png"), body={}).execute()["url"]
+          bs["image"] = {"bannerExternalUrl": url}
+          yt.channels().update(part="brandingSettings", body={"id": ch["id"], "brandingSettings": bs}).execute()
+          now = yt.channels().list(part="brandingSettings", mine=True).execute()["items"][0]["brandingSettings"]
+          print("banner set:", bool(now.get("image", {}).get("bannerExternalUrl")), "changed:", now.get("image", {}).get("bannerExternalUrl") != old, "| description:", len(now["channel"].get("description", "")), "chars")
+          PY

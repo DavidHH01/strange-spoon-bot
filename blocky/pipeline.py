@@ -63,6 +63,8 @@ def find(work):
             continue
         if t > horizon:
             continue
+        if os.environ.get("STYLE") and st.get("style") != os.environ["STYLE"]:
+            continue   # stories written for another look stay parked in Pending
         if best is None or t < best[0]:
             best = (t, f, st)
     if not best:

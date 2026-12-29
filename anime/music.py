@@ -1,7 +1,8 @@
-"""Own royalty-free background loop (playful pizzicato + marimba). usage: music.py out.wav seconds"""
+"""Own royalty-free background loop (playful pizzicato + marimba). usage: music.py out.wav seconds [funny|sad|eerie|epic]"""
 import sys, wave
 import numpy as np
-SR, BPM = 44100, 122
+MOOD = sys.argv[3] if len(sys.argv) > 3 else "funny"
+SR, BPM = 44100, {"sad": 84, "eerie": 96, "epic": 134}.get(MOOD, 122)
 b = 60 / BPM
 rng = np.random.RandomState(2)
 n = int(float(sys.argv[2]) * SR); mix = np.zeros(n + SR * 2)
@@ -25,6 +26,15 @@ def marimba(m):
 
 CH = [(48, (60, 64, 67)), (45, (57, 60, 64)), (41, (57, 60, 65)), (43, (59, 62, 67))]
 MEL = [[76, None, 79, 76, None, 74, 72, None], [72, None, 76, 72, None, 71, 69, None], [69, 72, None, 77, 76, None, 72, None], [74, None, 71, None, 67, 71, 74, None]]
+if MOOD == "sad":
+    CH = [(45, (57, 60, 64)), (41, (57, 60, 65)), (48, (55, 60, 64)), (43, (55, 59, 62))]
+    MEL = [[72, None, None, 76, None, None, 74, None], [72, None, None, 69, None, None, None, None], [67, None, None, 72, None, None, 76, None], [74, None, None, None, 71, None, None, None]]
+elif MOOD == "eerie":
+    CH = [(45, (57, 60, 64)), (46, (58, 62, 65)), (45, (57, 60, 64)), (44, (56, 59, 64))]
+    MEL = [[69, None, None, 76, None, 75, None, None], [70, None, None, 74, None, None, None, None], [69, None, 72, None, 76, None, 75, None], [68, None, None, 71, None, None, None, None]]
+elif MOOD == "epic":
+    CH = [(45, (57, 60, 64)), (41, (57, 60, 65)), (48, (60, 64, 67)), (43, (59, 62, 67))]
+    MEL = [[69, 69, 72, 76, None, 74, 72, 74], [72, None, 69, None, 65, 69, 72, None], [76, 76, 79, 76, None, 74, 72, None], [74, None, 71, 74, 79, None, 74, None]]
 bar, k = 4 * b, 0
 while k * bar < n / SR:
     t0 = k * bar; root, tri = CH[k % 4]

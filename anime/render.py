@@ -11,6 +11,8 @@ story = json.load(open(sys.argv[1])); timing = {t["id"]: t for t in json.load(op
 segs = sys.argv[3]; first, last = (int(v) for v in sys.argv[4:6]) if len(sys.argv) > 5 else (1, 999)
 os.makedirs(segs, exist_ok=True)
 STILLS = os.environ.get("STILLS"); S0 = A.S; FM = A.finish_masks(); BG = {}
+for _n, _o in story.get("cast", {}).items():      # {"bully": {"base": "kid", "hc": "222222", ...}}
+    A.CAST[_n] = {**A.CAST[_o.get("base", "kid")], **{k: v for k, v in _o.items() if k != "base"}}
 ease = lambda x: (lambda v: v * v * (3 - 2 * v))(min(1, max(0, x)))
 WILD = {"excited": 14, "scared": 16, "angry": 12, "shock": 6}
 
@@ -28,7 +30,35 @@ def fx_under(sh, tl, D):
             A.comp((255, 255, 255), A.mask(A.limb((A.u(x), A.u(y)), (A.u(x - 12), A.u(y + 90)), A.u(4))).point(lambda v: v // 2))
 
 
+RAIN = {}
+
+
+def rain(kind, tl, n=16, size=.42):
+    """any prop falling from the sky (sprites are cached, so it is cheap)"""
+    if kind not in RAIN:
+        S_ = A.S; w = int(420 * S_ * size); keep = A.canvas
+        A.canvas = Image.new("RGB", (A.W, A.H), (0, 255, 0)); A.draw_prop(kind, dict(t=0), 540, 1000, size)
+        box = (int(540 * S_ - w / 2), int(1000 * S_ - w * .85), int(540 * S_ + w / 2), int(1000 * S_ + w * .15))
+        sp = A.canvas.crop(box); m = A.ImageChops.difference(sp, Image.new("RGB", sp.size, (0, 255, 0))).convert("L").point(lambda v: 255 if v > 12 else 0)
+        RAIN[kind] = (sp, m); A.canvas = keep
+    sp, m = RAIN[kind]; r = random.Random(7)
+    for i in range(n):
+        x, v, ph, a = r.uniform(0, 1080), r.uniform(900, 1500), r.uniform(0, 2100), r.uniform(-150, 150)
+        y = (ph + tl * v) % 2100 - 150
+        A.canvas.paste(sp.rotate(a * tl + ph), (int(x * A.S - sp.width / 2), int(y * A.S - sp.height / 2)), m.rotate(a * tl + ph))
+
+
 def fx_over(sh, tl, D):
+    for f in sh.get("fx", []):
+        if f.startswith("rain:"): rain(f[5:], tl)
+    if "confetti" in sh.get("fx", []) or "hearts" in sh.get("fx", []):
+        r = random.Random(11); hearts = "hearts" in sh["fx"]
+        for i in range(34 if not hearts else 12):
+            x, y = r.uniform(0, 1080) + 30 * math.sin(tl * 3 + i), r.uniform(0, 1900); v = r.uniform(300, 700)
+            if hearts: A.draw_prop("heart", {}, x, 1900 - (1900 - y + tl * v) % 1900, r.uniform(.18, .4))
+            else:
+                y = (y + tl * v) % 1900; a = tl * 6 + i; c, s_ = 13 * math.cos(a), 9
+                A.comp(A.hx(("ef476f", "ffd166", "06d6a0", "4c8fe0", "ff924c")[i % 5]), A._q([(x - c, y - s_), (x + c, y - s_ + 4), (x + c, y + s_), (x - c, y + s_ - 4)]))
     fx = sh.get("fx", []); u = A.u
     if "debris" in fx:
         band = A._r(-10, -10, 1090, 165)          # ceiling; once broken, the head sticks out through a jagged hole
@@ -52,15 +82,15 @@ def fx_over(sh, tl, D):
             x, y = r.uniform(0, 1080), (r.uniform(0, 1500) + tl * 900) % 1600
             A.comp(A.hx("d9c39a"), A.mask(A.ell(u(x), u(y), u(r.uniform(4, 10)), u(r.uniform(4, 10)))))
     if "poof" in fx and tl < 1.0:
-        k = ease(tl / .9)
+        k = ease(tl / .9); px, py = sh.get("poof_at", [540, 1480])
         for i in range(13):
             a = i * 2.4; d = 90 + 330 * k * (.6 + .4 * ((i * 7) % 5) / 4); rr = (170 - 10 * (i % 4)) * (1 - k) + 1
-            m = A.mask(A.ell(u(540 + d * math.cos(a)), u(1480 + d * .75 * math.sin(a)), u(rr), u(rr)))
+            m = A.mask(A.ell(u(px + d * math.cos(a)), u(py + d * .75 * math.sin(a)), u(rr), u(rr)))
             A.piece(m, A.hx("fbf8ff"), k=.86, lw=3, rim=False)
     if "zap" in fx:
         k = ease((tl - .35) / .5)
         if k > 0:
-            x0, y0, x1, y1 = 433, 950, 610, 935
+            x0, y0, x1, y1 = sh.get("zap", [433, 950, 610, 935])
             r = random.Random(int(tl * 12))
             pts = [(x0 + (x1 - x0) * k * i / 8 + (r.uniform(-34, 34) if 0 < i < 8 else 0), y0 + (y1 - y0) * k * i / 8 + (r.uniform(-34, 34) if 0 < i < 8 else 0)) for i in range(9)]
             m = A.mask(lambda d: d.line([(u(x), u(y)) for x, y in pts], fill=255, width=u(26), joint="curve"))
@@ -93,6 +123,11 @@ def actor(it, tl, D, T, words, idx):
         A.shadow(x, y + 20 * z, 300 * z)
         A.draw_cat(dict(t=t, mouth=m, mo=mo, paper=it.get("paper"), house=it.get("house"), angry=m == "eat", left=1 - .9 * ease((tl / D - .25) / .7)), x, y, z * sq)
         return
+    if it.get("prop"):
+        yy = y + (24 * math.sin(2.8 * t + idx * 1.3) if it.get("float") else 0) - (90 * z * abs(math.sin(t * 7 + idx)) if it.get("bounce") else 0)
+        if not it.get("float") and y > 1300: A.shadow(x, y + 14, 110 * z)
+        A.draw_prop(it["prop"], dict(t=t, color=it.get("color") or None, mo=abs(math.sin(t * 9))) if it.get("color") else dict(t=t, mo=abs(math.sin(t * 9))), x, yy, z, tilt + it.get("spin", 0) * tl)
+        return
     e = it.get("expr", "happy"); talker = it.get("talk", False)
     mouth = .25 + .75 * abs(math.sin(math.pi * (tl - on[0]["s"]) * 6)) if on and talker else (.6 if e in ("shock", "laugh", "excited", "scared") else 0)
     hop = 34 * math.sin(math.pi * min(1, max(0, tl - idx * .06) / .28)) * (not it.get("fly"))
@@ -123,29 +158,49 @@ def camera(sh, tl, D):
     return tuple(int(v) for v in (x0, y0, x0 + w, y0 + h))
 
 
+WARN = set()
+
+
+def safe(fn, *a):
+    before, s0 = A.canvas.copy(), A.S
+    try:
+        fn(*a)
+    except Exception as e:
+        A.canvas, A.S = before, s0
+        if repr(e) not in WARN:
+            WARN.add(repr(e)); print("WARNING skipped", fn.__name__, type(e).__name__, e, flush=True)
+
+
+THUMB = story.get("thumbnail", {}) if os.environ.get("THUMB") else None      # clean frame of the thumbnail line -> $THUMB
+
 T = 0.0
 for line in story["lines"]:
     i, sh = line["id"], line["shot"]; tm = timing[i]; n = math.ceil((tm["dur"] + GAP) * FPS); D = n / FPS
-    if not first <= i <= last:
+    if not first <= i <= last or (THUMB is not None and i != int(THUMB.get("line", 1))):
         T += D; continue
-    if sh["set"] not in BG: BG[sh["set"]] = A.make_set(sh["set"])
+    key = (sh["set"], sh.get("time"))
+    if key not in BG: BG[key] = A.make_set(sh["set"], sh.get("time") == "night")
     items = [dict(it) for it in sh["items"]]
     if not any(it.get("talk") for it in items):
         for it in items:
             if it.get("who") == "kid": it["talk"] = True
     d = os.path.join(segs, f"f{i:02d}"); os.makedirs(d, exist_ok=True)
-    frames = [int(n * k) // 2 * 2 for k in (.12, .5, .9)] if STILLS else range(n)
+    if THUMB is not None:
+        STILLS = "1"
+    frames = [int(n * float(THUMB.get("at", .6))) // 2 * 2] if THUMB is not None else [int(n * k) // 2 * 2 for k in (.12, .5, .9)] if STILLS else range(n)
     for f in frames:
         tl = f / FPS
         if f % 2 == 0:
-            A.canvas = BG[sh["set"]].copy()
-            fx_under(sh, tl, D)
-            for q, it in enumerate(items): actor(it, tl, D, T, tm["words"], q)
-            fx_over(sh, tl, D)
+            A.canvas = BG[key].copy()
+            safe(fx_under, sh, tl, D)
+            for q, it in enumerate(items): safe(actor, it, tl, D, T, tm["words"], q)
+            safe(fx_over, sh, tl, D)
             img = A.finish(A.canvas, FM)
         fr = img.crop(camera(sh, tl, D)).resize((1080, 1920), Image.LANCZOS)
         if "lines" in sh.get("fx", []): fr = speed_lines(fr, f // 3)
         if "zap" in sh.get("fx", []) and tl > D - .12: fr = Image.blend(fr, Image.new("RGB", fr.size, (255, 255, 255)), .75)
+        if THUMB is not None:
+            fr.save(os.environ["THUMB"], quality=95); continue
         fr.save(os.path.join(segs, f"still_{i:02d}_{f:03d}.jpg") if STILLS else os.path.join(d, f"{f:04d}.jpg"), quality=92)
     if not STILLS:
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-framerate", str(FPS), "-i", os.path.join(d, "%04d.jpg"), "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", os.path.join(segs, f"{i:02d}.mp4")], check=True)

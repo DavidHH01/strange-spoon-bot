@@ -1,0 +1,79 @@
+name: Anime daily story
+
+# Next "style": "anime" story in Drive > Blocky > Pending -> voice (Chatterbox) -> drawing -> music -> YouTube (scheduled).
+on:
+  schedule:
+    - cron: "17 3,9,11,13,21 * * *"
+  push:
+    branches: [main]
+    paths: ["anime/daily_go.txt"]
+  workflow_dispatch:
+
+concurrency:
+  group: anime-daily
+  cancel-in-progress: false
+
+env:
+  GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+  GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+  GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+  DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+  CATEGORY_ID: "1"
+  STYLE: anime
+
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q google-api-python-client google-auth pillow numpy
+      - id: find
+        run: python blocky/pipeline.py find work
+      - name: Check the story
+        if: steps.find.outputs.found == 'true'
+        run: |
+          python anime/validate.py work/story.json > check.txt || { cat check.txt; python blocky/pipeline.py fail work "$(cat check.txt)"; exit 1; }
+          cat check.txt
+      - name: Voice
+        if: steps.find.outputs.found == 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null
+          python -m venv /tmp/tts && /tmp/tts/bin/pip install -q chatterbox-tts faster-whisper
+          /tmp/tts/bin/python blocky/tts_chatter.py work/story.json work/voice
+      - name: Draw
+        if: steps.find.outputs.found == 'true'
+        env:
+          SCALE: "1.4"
+        run: |
+          set -e
+          n=$(python -c "import json;print(len(json.load(open('work/story.json'))['lines']))")
+          seq 1 $n | xargs -P 4 -I{} python anime/render.py work/story.json work/voice/timing.json segs {} {}
+          [ "$(ls segs/*.mp4 | wc -l)" = "$n" ]
+          THUMB=work/thumb_raw.jpg python anime/render.py work/story.json work/voice/timing.json /tmp/th
+          python blocky/pipeline.py thumb work
+      - name: Assemble
+        if: steps.find.outputs.found == 'true'
+        run: |
+          set -e
+          M=$(python -c "import json;print(json.load(open('work/story.json')).get('mood','funny'))")
+          python anime/music.py work/music.wav 90 $M
+          STORY=work/story.json CAP_Y=0.77 python blocky/assemble.py segs work/voice work/music.wav work/final.mp4
+          ffmpeg -loglevel error -y -i work/final.mp4 -vf "fps=1,scale=216:-1,tile=10x6" -frames:v 1 work/preview.jpg
+          ffprobe -v error -show_entries format=duration,size -of csv=p=0 work/final.mp4
+      - name: Upload
+        if: steps.find.outputs.found == 'true'
+        run: python blocky/pipeline.py upload work
+      - name: Leave PIPELINE_ERROR.txt in Drive so the daily story task reports it
+        if: failure()
+        run: |
+          python - <<'PY'
+          import datetime, os, sys
+          sys.path.insert(0, ".")
+          import bot
+          drive, _ = bot.google_services()
+          bot.drive_write_text(drive, os.environ["DRIVE_FOLDER_ID"], "PIPELINE_ERROR.txt", f"{datetime.datetime.utcnow():%Y-%m-%d %H:%M} UTC: anime_daily run ${{ github.run_id }} failed. https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}\n")
+          PY
