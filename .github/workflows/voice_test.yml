@@ -1,0 +1,46 @@
+name: Voice test
+on:
+  push:
+    branches: [main]
+    paths: ["blocky/voicetest/**", ".github/workflows/voice_test.yml"]
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get install -y espeak-ng ffmpeg >/dev/null
+      - name: Chatterbox
+        run: |
+          pip install -q chatterbox-tts
+          mkdir -p out && python blocky/voicetest/gen.py
+      - name: Kokoro reference (other voices, normal speed)
+        run: |
+          pip install -q kokoro==0.9.4 soundfile
+          python - <<'PY'
+          import numpy as np, soundfile as sf
+          from kokoro import KPipeline
+          p = KPipeline(lang_code="a")
+          lines = ["My spoon just switched off gravity!", "Now everything floats... except me.", "So what should the spoon change next?"]
+          for v in ("am_puck", "am_fenrir", "am_michael"):
+              a = []
+              for ln in lines:
+                  for r in p(ln, voice=v, speed=1.05):
+                      a.append(r.audio.numpy())
+                  a.append(np.zeros(6000))
+              sf.write(f"out/kokoro_{v}.wav", np.concatenate(a), 24000)
+          PY
+      - name: Publish
+        run: |
+          for f in out/*.wav; do ffmpeg -loglevel error -y -i $f -b:a 128k ${f%.wav}.mp3; done
+          git config user.name "bot"; git config user.email "bot@users.noreply.github.com"
+          mkdir -p /tmp/o && cp out/*.mp3 /tmp/o/
+          git checkout -B voice-test
+          git rm -rq --cached . >/dev/null 2>&1 || true
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp /tmp/o/*.mp3 . && git add *.mp3 && git commit -qm "voice test" && git push -f origin voice-test
