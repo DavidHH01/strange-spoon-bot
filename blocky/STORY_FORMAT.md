@@ -18,8 +18,8 @@ effects, and uploads it to YouTube scheduled at `publish_at`. Full example: `blo
 }
 ```
 
-* **Opening (what the viral story Shorts do)**: line 1 states the impossible rule in UNDER 12 words, usually
-  "In this town, ..." / "In my school, ..." / "In my family, ..." / "In this world, ...", and shot 1 is a MEDIUM
+* **Opening (what the viral story Shorts do)**: line 1 states the impossible rule in UNDER 12 words, in our
+  own words (do NOT copy the "In this town..." opener other channels use), and shot 1 is a MEDIUM
   shot of the kid on screen from the first frame, reacting with a strong expression. No intro, no context first.
 * **Structure** (5 beats): the rule → life under the rule (2-3 quick examples) → "...except me" (why the kid is
   different) → the problem it causes → a twist that ECHOES OR FLIPS the opening line, so the end loops into the start.
