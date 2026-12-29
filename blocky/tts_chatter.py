@@ -4,7 +4,9 @@ usage: python blocky/tts_chatter.py story.json outdir
 Writes outdir/NN.wav per line and outdir/timing.json ([{id, dur, words:[{w,s,e}]}]) like tts.py.
 Voice: exaggeration 0.8, cfg 0.35, +3 semitones (David found +5 too high)."""
 import json, os, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import torch, torchaudio as ta
+from align import align
 from chatterbox.tts import ChatterboxTTS
 from faster_whisper import WhisperModel
 
@@ -45,10 +47,7 @@ def main():
         dur = info.num_frames / info.sample_rate
         segs, _ = wh.transcribe(dst, word_timestamps=True, language="en", initial_prompt=ln["text"])
         words = [{"w": x.word.strip().strip(".,!?;:\"…"), "s": round(x.start, 3), "e": round(x.end, 3)} for s in segs for x in (s.words or [])]
-        if not words:   # fallback: spread words by length
-            toks = ln["text"].split(); tot = sum(len(t) for t in toks); t0 = 0.0
-            for t in toks:
-                d = dur * len(t) / tot; words.append({"w": t, "s": round(t0, 3), "e": round(t0 + d, 3)}); t0 += d
+        words = align(ln["text"], words, dur - float(ln.get("pause", 0.04)))
         timing.append({"id": i, "dur": round(dur, 3), "words": words})
         print(f"line {i}: {dur:.2f}s {len(words)} words", flush=True)
     json.dump(timing, open(os.path.join(out, "timing.json"), "w"), indent=0)
