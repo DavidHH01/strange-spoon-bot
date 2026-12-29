@@ -28,18 +28,13 @@ jobs:
           ch = yt.channels().list(part="snippet,brandingSettings", mine=True).execute()["items"][0]
           bs = ch["brandingSettings"]
           print("channel:", ch["snippet"]["title"], "| description:", len(bs["channel"].get("description", "")), "chars")
-          def keep(url, name):          # back up the current art before replacing it
-              try:
-                  urllib.request.urlretrieve(url, name)
-                  drive.files().create(body={"name": name, "parents": [os.environ["DRIVE_FOLDER_ID"]]}, media_body=MediaFileUpload(name, mimetype="image/jpeg"), fields="id", supportsAllDrives=True).execute()
-                  print("backed up", name)
-              except Exception as e: print("backup failed", name, type(e).__name__, str(e)[:150]); raise
-          old = bs.get("image", {}).get("bannerExternalUrl")
-          if old: keep(old + "=w2560", "old_banner_2026-12-30.jpg")
-          keep(ch["snippet"]["thumbnails"]["high"]["url"], "old_logo_2026-12-30.jpg")
-          url = yt.channelBanners().insert(media_body=MediaFileUpload("anime/brand/banner.png", mimetype="image/png"), body={}).execute()["url"]
-          bs["image"] = {"bannerExternalUrl": url}
+          import json
+          new = json.load(open("anime/brand/channel.json"))
+          print("OLD description:", repr(bs["channel"].get("description", ""))); print("OLD keywords:", bs["channel"].get("keywords"))
+          bs["channel"].update(description=new["description"], keywords=new["keywords"])
+          if "banner" in open("anime/brand/upload.txt").read().split():     # only when asked: the banner is already live
+              bs["image"] = {"bannerExternalUrl": yt.channelBanners().insert(media_body=MediaFileUpload("anime/brand/banner.png", mimetype="image/png"), body={}).execute()["url"]}
           yt.channels().update(part="brandingSettings", body={"id": ch["id"], "brandingSettings": bs}).execute()
           now = yt.channels().list(part="brandingSettings", mine=True).execute()["items"][0]["brandingSettings"]
-          print("banner set:", bool(now.get("image", {}).get("bannerExternalUrl")), "changed:", now.get("image", {}).get("bannerExternalUrl") != old, "| description:", len(now["channel"].get("description", "")), "chars")
+          print("description ok:", now["channel"].get("description") == new["description"], "| keywords:", now["channel"].get("keywords"), "| banner still there:", bool(now.get("image", {}).get("bannerExternalUrl")))
           PY
