@@ -18,12 +18,19 @@ effects, and uploads it to YouTube scheduled at `publish_at`. Full example: `blo
 }
 ```
 
-* **Cold open**: the video STARTS with the shot of `hook_line` (default: `thumbnail.line`) while line 1 is narrated,
-  so pick the most spectacular moment (something huge, flying, raining, a crowd going wild) for it; that shot plays
-  again later in its place. Line 1 should still state the rule, it now plays over the payoff ("hook first").
-* **Fast editing**: shots of 2.7 s or more are cut automatically into 2-3 framings (planned framing, close-up of the
-  speaker, reaction of another actor or another angle). Put `"cuts": false` in a shot's camera to keep one framing.
-* `lines`: 14-20 lines, 150-200 words in total (~65-80 s). One line = one shot (2-6 s). ids 1..N in order.
+* **Opening (what the viral story Shorts do)**: line 1 states the impossible rule in UNDER 12 words, usually
+  "In this town, ..." / "In my school, ..." / "In my family, ..." / "In this world, ...", and shot 1 is a MEDIUM
+  shot of the kid on screen from the first frame, reacting with a strong expression. No intro, no context first.
+* **Structure** (5 beats): the rule → life under the rule (2-3 quick examples) → "...except me" (why the kid is
+  different) → the problem it causes → a twist that ECHOES OR FLIPS the opening line, so the end loops into the start.
+  Last line: a twist or cliffhanger that makes people comment ("...and tomorrow is MY turn.").
+* **Cold open** is OFF by default (it lowered retention). `"cold_open": true` starts the video on `hook_line`.
+* **Fast editing**: shots of 1.9 s or more are cut automatically into 2-4 framings (~1.8 s each). Put
+  `"cuts": false` in a shot's camera to keep one framing.
+* `lines`: 12-16 lines, 120-160 words in total (~40-50 s; the voice now runs at speed 1.2, ~3.5 words/s).
+  One line = one shot (1.5-4 s), short punchy sentences, no filler. ids 1..N in order.
+* Vary the TONE, not only the topic: funny, heartfelt/sad-sweet, eerie/mystery, epic. Never reuse a rule,
+  villain or ending from the last 2 weeks (YouTube does not monetize templated, repetitive stories).
 * The narrator is the kid protagonist ("kid", orange hoodie with a spoon = the channel mascot) talking in first person.
 
 ## cast

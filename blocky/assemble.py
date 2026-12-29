@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FPS = 24
-GAP = 0.12
+GAP = 0.05
 W, H = 1080, 1920
 FONT = os.path.join(HERE, "..", "fonts", "Poppins-Bold.ttf")
 
@@ -146,7 +146,7 @@ def main():
     # Cold open: line 1 is narrated over the story's most spectacular shot (the hook / thumbnail line),
     # so the first second already shows the payoff. That shot still plays again later in its place.
     hook = None
-    if os.environ.get("STORY") and os.environ.get("HOOK", "1") != "0":
+    if os.environ.get("STORY") and (os.environ.get("HOOK", "0") != "0" or json.load(open(os.environ["STORY"])).get("cold_open")):
         st = json.load(open(os.environ["STORY"]))
         hook = st.get("hook_line") or (st.get("thumbnail") or {}).get("line")
     try:

@@ -12,7 +12,7 @@ for v in voices:
     meta = []
     for ln in story["lines"]:
         audio, words, off = [], [], 0.0
-        for r in pipe(ln["text"], voice=v, speed=story.get("speed", 1.05)):
+        for r in pipe(ln["text"], voice=v, speed=story.get("speed", 1.2)):
             a = r.audio.numpy() if hasattr(r.audio, "numpy") else np.asarray(r.audio)
             for t in (r.tokens or []):
                 if t.start_ts is not None and t.text.strip() and any(ch.isalnum() for ch in t.text):

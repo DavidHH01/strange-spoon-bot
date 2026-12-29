@@ -726,7 +726,7 @@ def _camera(c, actors, setname, n, W, speaker=None):
             cam_move(cam, tgt, max(0, fc - 1), tuple(cam.location), tuple(tgt.location))
             cam_move(cam, tgt, fc, tuple(pc), tuple(tc), lc)
             cam_move(cam, tgt, n - 1, tuple(pc + (pc - tc).normalized() * -0.6), tuple(tc), lc)
-    elif c.get("cuts", True) and n >= 64:
+    elif c.get("cuts", True) and n >= 46:
         _auto_cuts(cam, tgt, actors, setname, n, W, speaker, (p0, t0, p1, t1, lens), fwd, right, dist, frm)
     return cam
 
@@ -736,14 +736,14 @@ def _auto_cuts(cam, tgt, actors, setname, n, W, speaker, base, fwd, right, dist,
     Variants: the planned framing, a close-up of the speaker, a reaction shot of another actor, another angle."""
     p0, t0, p1, t1, lens = base
     still = [k for k, ch in actors.items() if not getattr(ch, "dynamic", False)]
-    pieces = 2 if n < 110 else 3
-    starts = [w[1] for w in W if 12 < w[1] < n - 22]
+    pieces = max(2, min(4, round(n / 44)))
+    starts = [w[1] for w in W if 12 < w[1] < n - 18]
     cuts = []
     for k in range(1, pieces):
         ideal = n * k / pieces
         if starts:
             f = min(starts, key=lambda x: abs(x - ideal))
-            if all(abs(f - c) >= 26 for c in cuts) and f >= 26 and n - f >= 22:
+            if all(abs(f - c) >= 20 for c in cuts) and f >= 20 and n - f >= 20:
                 cuts.append(f)
     if not cuts:
         return
