@@ -286,9 +286,10 @@ def eyes(P, E, cx, hy, bang_m):
         op = E["eye"]
         # brows: inner end / outer end move separately (drawn over the fringe, as anime does)
         inn, out = (ex - sx * 38, ey - 74 + E["bi"]), (ex + sx * 40, ey - 72 + E["bo"])
-        ln(qb(inn, ((inn[0] + out[0]) / 2, min(inn[1], out[1]) - 8), out), 11, hx("2c160c"))
+        ln(qb(inn, ((inn[0] + out[0]) / 2, min(inn[1], out[1]) - 8), out), 11, dark(hx(P.get("_brow", "4a2a17")), 0.6))
         if E.get("blush", 0.8):
-            soft(mask(ell(u(cx + sx * 115), u(hy + 112), u(34), u(15))), hx("ff7f98"), u(9), 0.85 * E.get("blush", 0.8))
+            bl = mask(ell(u(cx + sx * 115), u(hy + 112), u(34), u(15))).filter(ImageFilter.GaussianBlur(u(9))).point(lambda v: int(v * .85 * E.get("blush", .8)))
+            comp(hx("ff7f98"), ImageChops.multiply(bl, P["_skin"]) if P.get("_skin") else bl)
         if op == "arc" or (E.get("wink") and sx == 1):
             ln(qb((ex - 44, ey + 22), (ex, ey - 44), (ex + 44, ey + 22)), 13, DK)
             continue
@@ -301,7 +302,7 @@ def eyes(P, E, cx, hy, bang_m):
         k = E["iris"]
         ix, iy = ex + sx * 3 + P["look"][0], ey + 6 + P["look"][1]
         iris = ImageChops.multiply(mask(ell(u(ix), u(iy), u(31 * k), u(44 * k))), wm)
-        grad_fill(iris, hx("2b150b"), hx("d08a44"), u(iy - 44 * k), u(iy + 44 * k))
+        grad_fill(iris, *[hx(c) for c in P.get("_iris", ("2b150b", "d08a44"))], u(iy - 44 * k), u(iy + 44 * k))
         if k > 0.7:
             comp((22, 11, 6), ImageChops.multiply(mask(ell(u(ix), u(iy + 2), u(13 * k), u(19 * k))), wm))
         if E.get("star"):
@@ -316,7 +317,8 @@ def eyes(P, E, cx, hy, bang_m):
         slant = E["bi"] * 0.5 if E["bi"] > 10 else 0          # angry: lids slope to the nose
         a, b = (ex - sx * 46, Y(-10) + slant), (ex + sx * 48, Y(-16))
         ln(qb(a, (ex, Y(-66) + slant), b), 13, DK)
-        comp(DK, mask(lock((ex + sx * 40, Y(-26)), (ex + sx * 44, Y(-12)), (ex + sx * 64, Y(-34)), (0, 0))))
+        if not P.get("_plain"):
+            comp(DK, mask(lock((ex + sx * 40, Y(-26)), (ex + sx * 44, Y(-12)), (ex + sx * 64, Y(-34)), (0, 0))))
         ln(qb((ex - 22, Y(52)), (ex, Y(58)), (ex + 22, Y(52))), 4, dark(hx("ffe1c9"), 0.7))
 
 
@@ -352,7 +354,7 @@ def mouth_(P, E, cx, hy):
             comp(LINE, grow(m, 3 * S)); comp(RED, m)
             comp(WH, ImageChops.multiply(mask(rrect(u(cx - 60), u(y - 10), u(cx + 60), u(y + 13), 0)), m))
     elif kind == "teeth":
-        h = 26 + 30 * mo
+        y -= 10; h = 24 + 26 * mo
         a, b = (cx - 54, y + 22), (cx + 54, y + 22)
         m = mask(lambda d: d.polygon([(u(px), u(py)) for px, py in qb(a, (cx, y - 16), b) + [(cx + 50, y + 22 + h * .7), (cx - 50, y + 22 + h * .7)]], fill=255))
         comp(LINE, grow(m, 3 * S)); comp(WH, m)
@@ -564,3 +566,349 @@ def finish(img, fm):
     lm, vm = fm
     img = Image.composite(Image.new("RGB", img.size, hx("ffd59e")), img, lm)
     return Image.composite(Image.new("RGB", img.size, (20, 25, 60)), img, vm)
+
+
+# ====================================================================== CAST
+# leg = extra height, bw = body width factor, top: hoodie | shirt | dress | suit
+CAST = {
+    "kid":     dict(hair="spiky", hc="4a2a17", iris=("2b150b", "d08a44"), top="hoodie", tc="ff7a1a", pants="2a3566", leg=0, bw=1.0),
+    "lily":    dict(hair="pigtails", hc="d9573f", iris=("0b3b2b", "4fd08a"), top="dress", tc="35b8c9", pants="fff1e0", leg=-20, bw=0.92, lashes=True, freckles=True),
+    "mom":     dict(hair="long", hc="6b3a20", iris=("2b150b", "b8763a"), top="shirt", tc="e85d75", pants="3b4a7a", leg=120, bw=1.02, lashes=True, apron="fff4e3"),
+    "dad":     dict(hair="short", hc="33211a", iris=("1a1a2b", "5a7fb8"), top="shirt", tc="4c8c5a", pants="5b4a3a", leg=150, bw=1.28, stubble=True, thick=True),
+    "teacher": dict(hair="bun", hc="2b2438", iris=("24123b", "9b6bd6"), top="suit", tc="6a5acd", pants="2e2a48", leg=120, bw=0.98, lashes=True, glasses="2b2438"),
+    "grandma": dict(hair="granny", hc="d6d3df", iris=("23303b", "7fa8c0"), top="dress", tc="9a6fb0", pants="e9d9c8", leg=20, bw=1.15, glasses="c9973a", wrinkles=True),
+}
+
+
+def hair_back(sp, cx, hy):
+    H_ = hx(sp["hc"])
+    st = sp["hair"]
+    if st == "pigtails":
+        for q in (-1, 1):
+            piece(blob([(cx + q * 150, hy - 90), (cx + q * 235, hy - 110), (cx + q * 285, hy - 10), (cx + q * 275, hy + 120), (cx + q * 235, hy + 215),
+                        (cx + q * 215, hy + 120), (cx + q * 180, hy + 40)]), H_, k=0.68)
+            piece(mask(ell(u(cx + q * 178), u(hy - 72), u(24), u(28))), hx("ffd166"), lw=2)
+    elif st == "long":
+        piece(blob([(cx - 185, hy - 80), (cx - 120, hy - 220), (cx + 120, hy - 220), (cx + 185, hy - 80), (cx + 205, hy + 90), (cx + 215, hy + 250),
+                    (cx + 130, hy + 285), (cx, hy + 260), (cx - 130, hy + 285), (cx - 215, hy + 250), (cx - 205, hy + 90)]), H_, k=0.66)
+    elif st in ("bun", "granny"):
+        piece(mask(ell(u(cx + (55 if st == "bun" else 0)), u(hy - 270), u(82), u(74))), H_, k=0.68)
+
+
+def hair_front(sp, cx, hy):
+    """returns list of draw functions for cap + locks, and the fringe locks alone."""
+    st = sp["hair"]
+    cap = lambda pts: (lambda d: d.polygon([(u(x), u(y)) for x, y in cr(pts)], fill=255))
+    L = lambda a, b, t, bd=(0, 0): ((cx + a[0], hy + a[1]), (cx + b[0], hy + b[1]), (cx + t[0], hy + t[1]), bd)
+    base_cap = [(-185, 10), (-195, -130), (-110, -225), (0, -245), (115, -225), (195, -130), (185, 10), (0, -90)]
+    top = []
+    if st == "spiky":
+        top = [L((-190, -90), (-140, -190), (-255, -175), (-20, -20)), L((-150, -180), (-60, -225), (-175, -300), (-15, -15)), L((-70, -220), (30, -235), (-40, -335), (-10, -10)),
+               L((10, -235), (110, -215), (90, -330), (15, -10)), L((90, -220), (175, -160), (225, -270), (20, -5)), L((160, -170), (195, -70), (265, -140), (20, 5))]
+        fr = [L((-175, -120), (-110, -120), (-168, 20), (-10, 5)), L((-125, -125), (-45, -125), (-100, 30), (-8, 8)), L((-60, -130), (20, -130), (-20, 5), (-6, 8)),
+              L((5, -130), (85, -125), (60, 35), (8, 8)), L((70, -125), (150, -120), (135, 15), (10, 6)), L((130, -120), (182, -100), (182, 40), (12, 0))]
+    elif st == "pigtails":
+        fr = [L((-185, -120), (-105, -130), (-172, 60), (-12, 0)), L((-140, -140), (-50, -140), (-98, -8), (-4, 8)), L((-75, -140), (15, -140), (-32, -4), (0, 8)),
+              L((-10, -140), (80, -140), (34, -4), (0, 8)), L((55, -140), (145, -140), (100, -8), (4, 8)), L((105, -130), (185, -120), (172, 60), (12, 0))]
+    elif st == "long":
+        fr = [L((-20, -215), (90, -190), (-178, 40), (-70, -40)), L((-60, -200), (40, -200), (-120, -5), (-50, -20)), L((20, -210), (130, -190), (178, 60), (50, -40)), L((60, -180), (150, -150), (128, -10), (30, -20))]
+    elif st == "short":
+        base_cap = [(-178, 0), (-185, -130), (-120, -215), (0, -238), (130, -222), (188, -130), (178, 0), (130, -105), (0, -125), (-130, -105)]
+        top = [L((-60, -215), (40, -230), (70, -290), (0, -20)), L((20, -225), (120, -205), (165, -268), (10, -15))]
+        fr = [L((-150, -130), (-60, -150), (-128, -55), (-6, 4)), L((-80, -150), (30, -155), (-30, -70), (-6, 6)), L((10, -155), (110, -145), (75, -72), (6, 6)), L((90, -145), (165, -120), (150, -50), (6, 4))]
+    elif st == "bun":
+        fr = [L((-30, -215), (60, -200), (-172, 0), (-60, -50)), L((10, -210), (110, -195), (174, 10), (45, -50)), L((-180, -60), (-150, -80), (-176, 110), (-12, 0)), L((150, -80), (180, -60), (176, 110), (12, 0))]
+    else:
+        fr = [L((-120, -170), (0, -210), (-165, -10), (-40, -30)), L((0, -210), (120, -170), (165, -10), (40, -30)), L((-60, -180), (60, -180), (0, -95), (0, 0))]
+    return [cap([(cx + a, hy + b) for a, b in base_cap])] + [lock(*k) for k in top + fr], [lock(*k) for k in fr]
+
+
+def spoon_arm(P, cx, base, col, skin):
+    cx += P["adx"]; base += P["ady"]
+    piece(tube([(cx + 112, base - 640), (cx + 190, base - 700), (cx + 245, base - 815)], 50, 42), col)
+    soft(mask(ell(u(cx + 290), u(base - 1060), u(140), u(140))), hx("d4a3ff"), u(65), 0.95)
+    piece(tube([(cx + 268, base - 830), (cx + 280, base - 920), (cx + 290, base - 990)], 22, 18), hx("e8eef6"), k=0.7, lw=2)
+    piece(blob([(cx + 290, base - 1140), (cx + 340, base - 1100), (cx + 345, base - 1030), (cx + 312, base - 985), (cx + 268, base - 985),
+                (cx + 238, base - 1030), (cx + 242, base - 1100)]), hx("e8eef6"), k=0.66, lw=2)
+    soft(mask(ell(u(cx + 291), u(base - 1062), u(28), u(44))), hx("b45cff"), u(5))
+    soft(mask(ell(u(cx + 291), u(base - 1062), u(13), u(22))), (255, 255, 255), u(9))
+    for i in range(9):
+        a = i * 0.7 + 0.3; rr = 120 + (i % 3) * 32
+        x, y, z = cx + 291 + rr * math.cos(a), base - 1062 + rr * math.sin(a), (13 + (i % 3) * 7) * P["tw"](i)
+        q = [(x, y - z), (x + z, y), (x, y + z), (x - z, y)]
+        st = mask(lambda d: d.polygon([(u(px), u(py)) for n in range(4) for px, py in qb(q[n], (x, y), q[(n + 1) % 4])], fill=255))
+        soft(st, hx("fff4c0"), u(4)); comp((255, 255, 255), st)
+    piece(blob([(cx + 238, base - 845), (cx + 275, base - 860), (cx + 302, base - 835), (cx + 295, base - 795), (cx + 255, base - 785), (cx + 232, base - 810)]), skin, lw=2)
+    piece(blob([(cx + 268, base - 862), (cx + 290, base - 880), (cx + 300, base - 860), (cx + 285, base - 845)]), skin, lw=2, rim=False)
+
+
+def draw_char(name, P, x=540, y=1750, size=1.0):
+    """Same as _draw_char but at any size (everything, line width included, scales together)."""
+    global S
+    keep = S
+    S = S * size
+    try:
+        _draw_char(name, P, x / size, y / size)
+    finally:
+        S = keep
+
+
+def _draw_char(name, P, x, y):
+    """Draw one cast member with feet at (x, y). P: t, expr, arm, arm2 (names in ARMS, or None + spoon=True), tilt, wave, blink, mouth, look..."""
+    global canvas
+    sp = CAST[name]
+    P = {**dict(t=0, expr="happy", arm="down", arm2="down", spoon=False, tilt=0, wave=0, blink=False, mouth=0, look=(0, 0), adx=0, ady=0, hdx=0, hdy=0, tw=lambda i: 1), **P}
+    E = EXPR[P["expr"]]
+    SKIN, TOP, PAN = hx("ffe1c9"), hx(sp["tc"]), hx(sp["pants"])
+    cx, foot, base, bw = x, y, y - sp["leg"], sp["bw"]
+    X = lambda v: cx + v * bw
+    dress = sp["top"] == "dress"
+    for q in (-1, 1):
+        piece(tube([(X(q * 40), base - 330), (X(q * 44), (base + foot) / 2 - 200), (X(q * 48), foot - 80)], 46 if dress else 60 * min(bw, 1.15), 42 if dress else 48), PAN)
+        sx = X(q * 48) + q * 8
+        shoe = hx("f6f6f6") if name in ("kid", "lily") else hx("4a3328")
+        piece(mask(rrect(u(sx - 52), u(foot - 84), u(sx + 54), u(foot - 24), u(30))), shoe, k=0.8)
+        piece(mask(rrect(u(sx - 52), u(foot - 38), u(sx + 54), u(foot - 24), u(7))), TOP if name in ("kid", "lily") else dark(shoe, .6), rim=False, lw=2)
+    hx0, hy = cx + P["hdx"], base - 880 + P["hdy"]
+    if sp["hair"] in ("long",):
+        hair_back(sp, hx0, hy)
+    if dress:
+        body = blob([(X(-100), base - 665), (X(-36), base - 690), (X(36), base - 690), (X(100), base - 665), (X(98), base - 540), (X(120), base - 420), (X(178), base - 240),
+                     (X(90), base - 222), (X(0), base - 232), (X(-90), base - 222), (X(-178), base - 240), (X(-120), base - 420), (X(-98), base - 540)])
+    else:
+        body = blob([(X(-112), base - 665), (X(-40), base - 690), (X(40), base - 690), (X(112), base - 665), (X(128), base - 560), (X(118), base - 420), (X(124), base - 330),
+                     (X(0), base - 318), (X(-124), base - 330), (X(-118), base - 420), (X(-128), base - 560)])
+    piece(body, TOP, k=0.74)
+    if sp["top"] == "hoodie":
+        piece(blob([(X(-124), base - 352), (X(0), base - 342), (X(124), base - 352), (X(126), base - 318), (X(0), base - 305), (X(-126), base - 318)]), dark(TOP, .85), rim=False, lw=2)
+        piece(blob([(X(-72), base - 450), (X(72), base - 450), (X(88), base - 372), (X(-88), base - 372)]), dark(TOP, .9), rim=False, lw=2)
+        for q in (-1, 1):
+            piece(tube([(X(q * 26), base - 680), (X(q * 30), base - 620), (X(q * 26), base - 575)], 8, 8), hx("fff1e0"), rim=False, lw=1)
+        comp((255, 255, 255), mask(lambda d: [ell(u(cx + 6), u(base - 535), u(22), u(29))(d), limb((u(cx + 1), u(base - 508)), (u(cx - 12), u(base - 466)), u(11))(d)]))
+        piece(blob([(X(-95), base - 690), (X(-60), base - 735), (X(60), base - 735), (X(95), base - 690), (X(0), base - 660)]), dark(TOP, .9), lw=2)
+    elif sp["top"] == "suit":
+        piece(blob([(X(-44), base - 690), (X(44), base - 690), (X(0), base - 500)]), hx("fffaf2"), rim=False, lw=2)
+        for q in (-1, 1):
+            piece(mask(poly([(u(X(q * 48)), u(base - 698)), (u(X(q * 84)), u(base - 630)), (u(X(q * 52)), u(base - 606)), (u(X(q * 2)), u(base - 492))])), dark(TOP, .85), rim=False, lw=2)
+        for yy in (450, 400):
+            comp(hx("ffd166"), mask(ell(u(cx), u(base - yy), u(8), u(8))))
+    elif dress:
+        ln(qb((X(-104), base - 480), (cx, base - 460), (X(104), base - 480)), 16, dark(TOP, .7))
+        for q in (-1, 1):
+            piece(blob([(cx, base - 682), (X(q * 62), base - 700), (X(q * 74), base - 648), (X(q * 24), base - 632)]), hx("fffaf2"), rim=False, lw=2)
+    else:
+        piece(blob([(X(-46), base - 694), (X(46), base - 694), (cx, base - 634)]), SKIN, rim=False, lw=2)
+        for q in (-1, 1):
+            piece(mask(poly([(u(X(q * 46)), u(base - 704)), (u(X(q * 70)), u(base - 652)), (u(X(q * 34)), u(base - 612)), (u(cx), u(base - 640))])), dark(TOP, .88), rim=False, lw=2)
+        if not sp.get("apron"):
+            ln([(cx, base - 634), (cx, base - 335)], 4, dark(TOP, .6))
+            for yy in (570, 500, 430, 360):
+                comp(hx("fff4e0"), mask(ell(u(cx), u(base - yy), u(7), u(7))))
+    if sp.get("apron"):
+        AP = hx(sp["apron"])
+        for q in (-1, 1):
+            ln([(X(q * 58), base - 560), (X(q * 74), base - 680)], 13, dark(AP, .85))
+        piece(blob([(X(-66), base - 572), (X(66), base - 572), (X(78), base - 470), (X(112), base - 430), (X(112), base - 240), (cx, base - 226), (X(-112), base - 240), (X(-112), base - 430), (X(-78), base - 470)]), AP, k=.88, rim=False)
+        piece(mask(lambda d: d.chord((u(cx - 52), u(base - 440), u(cx + 52), u(base - 330)), 0, 180, fill=255)), dark(AP, .92), rim=False, lw=2)
+    shoulder = 112 * bw
+
+    def free(q, a):
+        el, ha, op = ARMS[a] if isinstance(a, str) else a
+        k = bw if q else 1
+        arm((cx - q * shoulder, base - 635), (cx + q * (el[0] * 1.0 - (shoulder - 112)), base + el[1]), (cx + q * (ha[0] - (shoulder - 112)) + P["wave"], base + ha[1] + P["wave"] * .5), TOP, SKIN, op)
+    # ARMS are defined for the screen-left arm (negative x); q=1 keeps them, q=-1 mirrors them
+    late = []
+    for q, a in ((1, P["arm"]), (-1, None if P["spoon"] else P["arm2"])):
+        if a is None:
+            continue
+        if a == "cheek" or (a == "up" and sp["hair"] in ("pigtails", "long")):
+            late.append((q, a))
+        else:
+            free(q, a)
+    if P["spoon"]:
+        spoon_arm(P, cx, base, TOP, SKIN)
+    # ---- head
+    cx = hx0
+    before = canvas.copy()
+    if sp["hair"] not in ("long",):
+        hair_back(sp, cx, hy)
+    piece(tube([(cx, base - 700), (cx, base - 770)], 60, 56), dark(SKIN, .9), rim=False, lw=2)
+    jaw = 1.0 if not sp.get("thick") else 1.12
+    face = blob([(cx - 165, hy - 30), (cx - 150, hy - 140), (cx - 60, hy - 195), (cx + 60, hy - 195), (cx + 150, hy - 140), (cx + 165, hy - 30),
+                 (cx + 150 * min(jaw, 1.05), hy + 70), (cx + 95 * jaw, hy + 150), (cx, hy + 190), (cx - 95 * jaw, hy + 150), (cx - 150 * min(jaw, 1.05), hy + 70)])
+    for q in (-1, 1):
+        piece(blob([(cx + q * 150, hy - 10), (cx + q * 185, hy - 5), (cx + q * 190, hy + 50), (cx + q * 160, hy + 75)]), SKIN, rim=False, lw=2)
+    piece(face, SKIN, k=0.87, light=(-1, -0.2))
+    if sp.get("stubble"):
+        jawl = blob([(cx - 172, hy + 48), (cx - 128, hy + 92), (cx - 70, hy + 96), (cx, hy + 84), (cx + 70, hy + 96), (cx + 128, hy + 92), (cx + 172, hy + 48),
+                     (cx + 180, hy + 230), (cx - 180, hy + 230)]).filter(ImageFilter.GaussianBlur(u(5)))
+        comp(hx("8a6a5c"), ImageChops.multiply(jawl, face).point(lambda v: int(v * .34)))
+    fns, frf = hair_front(sp, cx, hy)
+    hair = mask(lambda d: [f(d) for f in fns]); bang_m = mask(lambda d: [f(d) for f in frf])
+    comp(dark(SKIN, .83), ImageChops.multiply(ImageChops.offset(bang_m, u(6), u(20)), face))
+    piece(hair, hx(sp["hc"]), k=.66 if sp["hair"] != "granny" else .8, light=(-1, -1))
+    shine = tuple(min(255, int(v * 1.35 + 28)) for v in hx(sp["hc"]))
+    for a, c, b in (((-120, -175), (-90, -200), (-50, -205)), ((-30, -210), (10, -215), (40, -210))):
+        ln(qb((cx + a[0], hy + a[1]), (cx + c[0], hy + c[1]), (cx + b[0], hy + b[1])), 9, shine)
+    P["_iris"], P["_brow"], P["_plain"], P["_skin"] = sp["iris"], sp["hc"], sp.get("thick"), ImageChops.subtract(face, hair)
+    eyes(P, E, cx, hy, bang_m)
+    if sp.get("lashes") and not P["blink"] and E["eye"] != "arc":
+        for q in (-1, 1):
+            if E.get("wink") and q == 1:
+                continue
+            for dy, L_ in ((-34, 26), (-18, 22)):
+                ln([(cx + q * 112, hy + 45 + dy * E["eye"]), (cx + q * (112 + L_), hy + 45 + dy * E["eye"] - 14)], 6, (38, 18, 12))
+    if sp.get("freckles"):
+        for q in (-1, 1):
+            for a, b in ((92, 108), (112, 102), (104, 120)):
+                comp(hx("e39a78"), mask(ell(u(cx + q * a), u(hy + b), u(4), u(4))))
+    if sp.get("wrinkles"):
+        for q in (-1, 1):
+            ln(qb((cx + q * 62, hy + 112), (cx + q * 76, hy + 128), (cx + q * 72, hy + 146)), 4, dark(SKIN, .74))
+    ln(qb((cx + 6, hy + 100), (cx + 10, hy + 112), (cx, hy + 116)), 5, dark(SKIN, .72))
+    mouth_(P, E, cx, hy)
+    if sp.get("glasses"):
+        G = hx(sp["glasses"])
+        for q in (-1, 1):
+            r = mask(ell(u(cx + q * 72), u(hy + 50), u(64), u(66)))
+            comp((255, 255, 255), r.point(lambda v: v * 26 // 255))
+            comp(G, ImageChops.subtract(grow(r, 7 * S), r))
+            ln([(cx + q * 136, hy + 42), (cx + q * 166, hy + 30)], 7, G)
+        ln(qb((cx - 12, hy + 46), (cx, hy + 36), (cx + 12, hy + 46)), 7, G)
+    P["_skin"] = ImageChops.subtract(face, hair)
+    extras(P, E, cx, hy)
+    if P["tilt"]:
+        d_ = ImageChops.difference(before, canvas).convert("L").point(lambda v: 255 if v > 6 else 0)
+        d_ = ImageChops.lighter(d_, ImageChops.lighter(face, hair))
+        piv = (u(cx), u(base - 700))
+        lay, rm = canvas.rotate(P["tilt"], Image.BICUBIC, center=piv), d_.rotate(P["tilt"], Image.BICUBIC, center=piv)
+        canvas = before; compimg(lay, rm)
+    cx = x
+    for q, a in late:
+        free(q, a)
+
+
+# ====================================================================== SETS (floor line ~1330, feet ~1750)
+def _full(): return Image.new("L", (W, H), 255)
+def _r(x0, y0, x1, y1, r=0): return mask(rrect(u(x0), u(y0), u(x1), u(y1), u(r)))
+def _g(m, a, b, y0, y1): grad_fill(m, hx(a), hx(b), u(y0), u(y1))
+def _q(pts): return mask(poly([(u(x), u(y)) for x, y in pts]))
+
+
+def _window(x0, y0, x1, y1, frame="fffaf0", curtain=None):
+    _g(_r(x0 - 16, y0 - 16, x1 + 16, y1 + 16, 10), frame, "e3d6c6", y0, y1)
+    w = _r(x0, y0, x1, y1, 4); _g(w, "3f86ea", "ffe9c4", y0, y1)
+    cl = mask(lambda d: [ell(u(x0 + (x1 - x0) * a), u(y1 - 70 - b), u(r), u(r * .8))(d) for a, b, r in ((.2, 10, 60), (.42, 40, 75), (.68, 5, 62))])
+    soft(ImageChops.multiply(cl, w), (255, 255, 255), u(3), .92)
+    gr = mask(lambda d: [ell(u(x0 + (x1 - x0) * a), u(y1 + 10), u(90), u(50))(d) for a in (.1, .5, .95)]); comp(hx("63b85a"), ImageChops.multiply(gr, w))
+    comp(hx(frame), _r((x0 + x1) / 2 - 7, y0, (x0 + x1) / 2 + 7, y1)); comp(hx(frame), _r(x0, (y0 + y1) / 2 - 7, x1, (y0 + y1) / 2 + 7))
+    if curtain:
+        for q, xx in ((1, x0 - 40), (-1, x1 + 40)):
+            c = blob([(xx, y0 - 40), (xx + q * 130, y0 - 40), (xx + q * 95, (y0 + y1) / 2), (xx + q * 50, y1 - 20), (xx + q * 70, y1 + 60), (xx - q * 5, y1 + 60)])
+            _g(c, curtain, "%02x%02x%02x" % dark(hx(curtain), .75), y0 - 40, y1 + 60)
+            for o in (28, 58): ln(qb((xx + q * o * 1.3, y0 - 20), (xx + q * o, (y0 + y1) / 2), (xx + q * o * .7, y1 + 40)), 5, dark(hx(curtain), .78))
+        comp(hx("8a6a4a"), _r(x0 - 70, y0 - 58, x1 + 70, y0 - 42, 8))
+
+
+def _light(x0, x1, y0):
+    """sunbeam from a window + its patch on the floor"""
+    soft(_q([(x0, y0), (x1, y0), (x1 + 260, 1800), (x0 + 120, 1800)]), hx("fff0c4"), u(30), .20)
+    soft(_q([(x0 + 60, 1430), (x1 + 100, 1430), (x1 + 250, 1660), (x0 + 130, 1660)]), hx("fff3cf"), u(10), .40)
+
+
+def _planks(a, b, y0=1330, line=None):
+    _g(_r(0, y0, 1080, 1930), a, b, y0, 1920)
+    for i in range(-8, 20):
+        ln([(540 + (i * 100 - 540) * .75, y0), (540 + (i * 100 - 540) * 2.1, 1930)], 4, hx(line))
+    soft(_r(0, y0, 1080, y0 + 50), hx("3a2a2a"), u(22), .3)
+
+
+def set_kitchen():
+    _g(_full(), "ffeccb", "f7cfa0", 0, 1330)
+    for yy in range(840, 1080, 60):
+        for xx in range(0, 1080, 90): comp(hx("fff8ea" if (xx // 90 + yy // 60) % 2 else "bfe3e0"), _r(xx + 3, yy + 3, xx + 87, yy + 57, 5))
+    _window(390, 400, 720, 780, curtain="ff8a7a")
+    for x0, x1 in ((-20, 300), (800, 1100)):
+        _g(_r(x0, 330, x1, 760, 14), "5fb0a8", "3f8a86", 330, 760)
+        m = (x0 + x1) / 2
+        for a, b in ((x0 + 22, m - 8), (m + 8, x1 - 22)):
+            _g(_r(a, 356, b, 734, 10), "79c7bd", "52a09a", 356, 734)
+        for q in (-24, 24): comp(hx("ffd98a"), _r(m + q - 5, 650, m + q + 5, 705, 5))
+    _g(_r(0, 1115, 1080, 1345), "5fb0a8", "367a78", 1115, 1345)
+    for x0 in (15, 285, 815):
+        _g(_r(x0, 1140, x0 + 250, 1325, 10), "79c7bd", "4a9791", 1140, 1325); comp(hx("ffd98a"), _r(x0 + 90, 1160, x0 + 160, 1172, 5))
+    _g(_r(555, 1100, 805, 1345, 8), "f4f4f6", "b9bdc8", 1100, 1345); _g(_r(585, 1175, 775, 1310, 14), "3b3f52", "20222f", 1175, 1310)
+    for i in range(4): comp(hx("50556a"), mask(ell(u(605 + i * 50), u(1145), u(12), u(12))))
+    _g(_r(-10, 1078, 1090, 1120, 6), "fff6e6", "d9c4a4", 1078, 1120)
+    piece(_r(600, 985, 750, 1078, 16), hx("e85d4a"), lw=2); piece(_r(585, 968, 765, 990, 8), hx("c94737"), lw=2, rim=False)
+    for i in range(3): soft(mask(ell(u(650 + i * 28), u(925 - i * 38), u(24 + i * 6), u(20 + i * 5))), (255, 255, 255), u(12), .5)
+    for i, c in enumerate(("ffd166", "ef6f6c", "7bc86c")): piece(_r(60 + i * 75, 990 + i * 14, 120 + i * 75, 1078, 12), hx(c), lw=2); 
+    _planks("e9b77f", "a86f43", line="bb8453"); _light(390, 720, 780)
+
+
+def set_classroom():
+    _g(_full(), "fdf3d8", "f0dcae", 0, 1330)
+    _g(_r(0, 1090, 1080, 1330), "a9d3c2", "7fb3a2", 1090, 1330); comp(hx("8a5f3c"), _r(0, 1080, 1080, 1096))
+    _g(_r(250, 380, 1130, 960, 10), "b07b4c", "7e5330", 380, 960); _g(_r(276, 406, 1130, 934, 4), "2f7a62", "1f5848", 406, 934)
+    chalk = hx("e6f4ea")
+    ln(cr([(330, 480), (380, 455), (420, 500), (470, 460), (520, 495), (570, 465)], 8, False), 6, chalk)
+    for y in (540, 575, 610): ln([(330, y), (560 - (y % 50), y)], 5, chalk)
+    comp(chalk, ImageChops.subtract(mask(ell(u(930), u(560), u(80), u(80))), mask(ell(u(930), u(560), u(75), u(75))))); ln([(930, 560), (930, 480)], 5, chalk); ln([(930, 560), (1000, 598)], 5, chalk)
+    comp(hx("caa070"), _r(276, 934, 1130, 950)); comp((255, 255, 255), _r(480, 926, 530, 936, 3)); comp(hx("ffb3c1"), _r(560, 926, 600, 936, 3))
+    _window(-60, 420, 170, 900)
+    piece(mask(ell(u(640), u(270), u(62), u(62))), hx("fffdf6"), lw=5, rim=False); ln([(640, 270), (640, 228)], 7, LINE); ln([(640, 270), (670, 284)], 7, LINE)
+    for i in range(9):
+        xx = 260 + i * 95; comp(hx(("ff6b6b", "ffd166", "4ecdc4", "9b6bd6")[i % 4]), _q([(xx, 330), (xx + 70, 330), (xx + 35, 372)]))
+    ln([(240, 330), (1110, 330)], 4, hx("8a5f3c"))
+    _planks("d9a66c", "9c6a3e", line="b07e4e")
+    for x0, y0, k in ((-60, 1230, 1.0), (770, 1230, 1.0)):
+        for a in (30, 320): _g(_r(x0 + a, y0 + 60, x0 + a + 20, y0 + 330), "8d95a5", "5d6472", y0, y0 + 330)
+        piece(_q([(x0 + 25, y0), (x0 + 345, y0), (x0 + 375, y0 + 62), (x0 - 5, y0 + 62)]), hx("f0be7c"), lw=2); piece(_r(x0 - 5, y0 + 62, x0 + 375, y0 + 84, 5), hx("c98f4e"), lw=2, rim=False)
+    piece(_r(70, 1190, 190, 1222, 5), hx("4c8fe0"), lw=2); piece(_r(80, 1160, 180, 1190, 5), hx("ff7a6b"), lw=2)
+    piece(mask(ell(u(960), u(1192), u(32), u(31))), hx("e63946"), lw=2); ln([(960, 1165), (968, 1145)], 6, hx("6b4a34"))
+    _light(-20, 200, 900)
+
+
+def set_bedroom(night=False):
+    _g(_full(), "8fb7ea", "c9dcf5", 0, 1330)
+    random.seed(9)
+    for i in range(26):
+        x, y = random.uniform(0, 1080), random.uniform(60, 1250); r = random.uniform(9, 16)
+        pts = [(x + (r if j % 2 == 0 else r * .45) * math.sin(j * math.pi / 5), y - (r if j % 2 == 0 else r * .45) * math.cos(j * math.pi / 5)) for j in range(10)]
+        comp(hx("a9c9f1"), _q(pts))
+    _window(90, 380, 400, 800, curtain="ffb347")
+    _g(_r(660, 640, 1100, 664, 6), "c98f5a", "a06c3c", 640, 664)
+    xx = 690
+    for c, w_, h_ in (("ef476f", 38, 150), ("ffd166", 46, 125), ("06d6a0", 34, 160), ("4c6ef5", 50, 138), ("ff924c", 36, 118)):
+        piece(_r(xx, 640 - h_, xx + w_, 640, 4), hx(c), lw=2); xx += w_ + 5
+    piece(mask(ell(u(1010), u(590), u(48), u(48))), hx("ff7043"), lw=2); ln(qb((962, 590), (1010, 612), (1058, 590)), 5, LINE)
+    piece(_r(700, 300, 900, 450, 6), hx("26386e"), lw=3, rim=False)                                       # rocket poster
+    piece(blob([(800, 322), (826, 365), (822, 410), (778, 410), (774, 365)]), hx("f4f4f8"), lw=2); comp(hx("58c4f0"), mask(ell(u(800), u(364), u(11), u(11)))); comp(hx("ffb627"), _q([(786, 412), (814, 412), (800, 440)]))
+    _planks("e3b68a", "ad7a50", line="c0905f")
+    _g(_r(590, 920, 1120, 1330, 40), "c98f5a", "8f5d33", 920, 1330)                                          # bed
+    _g(_r(600, 1180, 1120, 1480, 30), "b57a48", "7e5230", 1180, 1480)
+    piece(blob([(640, 1130), (720, 1060), (900, 1060), (960, 1130), (900, 1190), (700, 1190)]), hx("fffdf8"), k=.88, lw=2)
+    piece(blob([(580, 1200), (760, 1150), (1000, 1160), (1130, 1150), (1130, 1430), (900, 1440), (700, 1430), (585, 1420)]), hx("4c78e0"), lw=2)
+    for a in range(4): ln(qb((640 + a * 125, 1185), (630 + a * 125, 1300), (650 + a * 125, 1420)), 9, hx("7fa2f0"))
+    rug = mask(ell(u(480), u(1745), u(430), u(105))); _g(rug, "ff9a8b", "e0685f", 1640, 1850); comp(hx("ffc2b5"), ImageChops.subtract(mask(ell(u(480), u(1745), u(370), u(84))), mask(ell(u(480), u(1745), u(350), u(76)))))
+    piece(_r(60, 1330, 210, 1470, 12), hx("ffd166"), lw=2)
+    for a, b, c in ((95, 1322, "ff5d8f"), (160, 1312, "58c4f0")): piece(mask(ell(u(a), u(b), u(34), u(34))), hx(c), lw=2)
+    piece(_r(60, 1365, 210, 1470, 12), hx("ffd166"), lw=2)
+    _light(90, 400, 800)
+
+
+SETS = {"kitchen": set_kitchen, "classroom": set_classroom, "bedroom": set_bedroom}
+
+
+def make_set(name):
+    global canvas
+    canvas = Image.new("RGB", (W, H), (255, 255, 255))
+    if name == "street":
+        return draw_bg()
+    SETS[name]()
+    canvas = canvas.filter(ImageFilter.GaussianBlur(u(1.6)))      # slight depth of field
+    return canvas.copy()
+
+
+def shadow(x, y=1750, w=200):
+    soft(mask(ell(u(x), u(y - 18), u(w), u(30))), (60, 40, 40), u(16), .45)
