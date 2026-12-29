@@ -2,7 +2,7 @@ name: Voice test
 on:
   push:
     branches: [main]
-    paths: ["blocky/voicetest/**", "blocky/tts_chatter.py", ".github/workflows/voice_test.yml"]
+    paths: ["blocky/voicetest/**", "anime/stories/**", "blocky/tts_chatter.py", ".github/workflows/voice_test.yml"]
 permissions:
   contents: write
 jobs:
@@ -18,7 +18,7 @@ jobs:
       - name: Chatterbox
         run: |
           pip install -q chatterbox-tts faster-whisper
-          python blocky/tts_chatter.py blocky/test_story.json out
+          python blocky/tts_chatter.py anime/stories/lies.json out
       - name: Publish
         run: |
           git config user.name "bot"; git config user.email "bot@users.noreply.github.com"
