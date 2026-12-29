@@ -31,6 +31,8 @@ jobs:
           import json
           new = json.load(open("anime/brand/channel.json"))
           print("OLD description:", repr(bs["channel"].get("description", ""))); print("OLD keywords:", bs["channel"].get("keywords"))
+          if "check" in open("anime/brand/upload.txt").read().split():
+              print("CHECK description ok:", bs["channel"].get("description") == new["description"], "| keywords:", bs["channel"].get("keywords")); sys.exit()
           bs["channel"].update(description=new["description"], keywords=new["keywords"])
           if "banner" in open("anime/brand/upload.txt").read().split():     # only when asked: the banner is already live
               bs["image"] = {"bannerExternalUrl": yt.channelBanners().insert(media_body=MediaFileUpload("anime/brand/banner.png", mimetype="image/png"), body={}).execute()["url"]}
