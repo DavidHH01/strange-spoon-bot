@@ -1,18 +1,46 @@
 {
- "voice": "am_puck",
- "speed": 1.2,
  "lines": [
   {
    "id": 1,
-   "text": "My spoon just switched off gravity."
+   "text": "My spoon just switched off gravity!",
+   "expr": "excited",
+   "pause": 0.1
   },
   {
    "id": 2,
-   "text": "Now everything floats... except me."
+   "text": "Wait... my cereal is flying?!",
+   "expr": "shock",
+   "pause": 0.15
   },
   {
    "id": 3,
-   "text": "So what should the spoon change next?"
+   "text": "Ha! And so is my homework!",
+   "expr": "laugh",
+   "pause": 0.15
+  },
+  {
+   "id": 4,
+   "text": "Oh no. Now I'm going up too!",
+   "expr": "scared",
+   "pause": 0.1
+  },
+  {
+   "id": 5,
+   "text": "Hey, spoon! Put me down!",
+   "expr": "angry",
+   "pause": 0.15
+  },
+  {
+   "id": 6,
+   "text": "It never listens to me...",
+   "expr": "sad",
+   "pause": 0.3
+  },
+  {
+   "id": 7,
+   "text": "Fine. What should we change next?",
+   "expr": "smug",
+   "pause": 0.35
   }
  ]
 }

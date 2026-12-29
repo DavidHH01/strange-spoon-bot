@@ -25,6 +25,10 @@ def read_wav(p):
     return a, sr
 
 
+# caption height (0 top - 1 bottom); the anime style uses 0.76 so words never cover the mouth
+CAP_Y = float(os.environ.get("CAP_Y", "0.64"))
+
+
 def caption(word, scale=1.0, max_w=W - 120):
     word = word.strip(",.;:!?\"").upper() if len(word) > 1 else word.upper()
     size = 132
@@ -194,7 +198,7 @@ def main():
             if key not in cache:
                 cache[key] = caption(words[wi][2], sc)
             c = cache[key]
-            im.paste(c, ((W - c.width) // 2, int(H * 0.64) - c.height // 2), c)
+            im.paste(c, ((W - c.width) // 2, int(H * CAP_Y) - c.height // 2), c)
         enc.stdin.write(im.tobytes())
         fi += 1
     enc.stdin.close()

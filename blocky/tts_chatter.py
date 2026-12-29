@@ -2,13 +2,13 @@
 
 usage: python blocky/tts_chatter.py story.json outdir
 Writes outdir/NN.wav per line and outdir/timing.json ([{id, dur, words:[{w,s,e}]}]) like tts.py.
-Voice chosen by David: "2_nino_tono_mas5" = exaggeration 0.8, cfg 0.35, +5 semitones."""
+Voice: exaggeration 0.8, cfg 0.35, +3 semitones (David found +5 too high)."""
 import json, os, subprocess, sys
 import torch, torchaudio as ta
 from chatterbox.tts import ChatterboxTTS
 from faster_whisper import WhisperModel
 
-EXAG, CFG, SEMIS = 0.8, 0.35, 5
+EXAG, CFG, SEMIS = 0.8, 0.35, 3
 
 
 def pitch(src, dst, sr, semis):
@@ -38,7 +38,7 @@ def main():
         os.remove(raw)
         # trim silence at both ends so lines flow tightly
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", dst, "-af",
-                        "silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse,apad=pad_dur=0.04",
+                        "silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse,apad=pad_dur=" + str(ln.get("pause", 0.04)),
                         "-ar", "24000", dst + ".t.wav"], check=True)
         os.replace(dst + ".t.wav", dst)
         info = ta.info(dst)
