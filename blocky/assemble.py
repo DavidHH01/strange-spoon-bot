@@ -96,7 +96,7 @@ def story_sfx(path):
             if d.get("act") in ("appear",) and str(d.get("who", "")).startswith(("coin", "c")):
                 pass
         for fx in sh.get("fx", []) or []:
-            if fx.get("word"):
+            if isinstance(fx, dict) and fx.get("word"):
                 out.append((ln["id"], str(fx["word"]).lower(), "sting" if fx.get("type") == "shake" else "whoosh", 0))
         for x in ln.get("sfx", []) or []:
             if x.get("word") and x.get("type") in ("pop", "popbig", "rise", "sting", "ding", "whoosh", "thud"):

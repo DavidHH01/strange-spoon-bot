@@ -257,7 +257,6 @@ def draw_bg():
     grad_fill(gm, hx("9fe07a"), hx("3e9a3e"), u(1295), H)
     rd = blob([(420, 1300), (660, 1300), (820, 1600), (1060, 2000), (40, 2000), (260, 1600)])
     grad_fill(rd, hx("f8e9c8"), hx("d7b385"), u(1300), H)
-    soft(mask(ell(u(540), u(1750), u(230), u(40))), (90, 70, 50), u(18), 0.45)      # kid shadow
 
     return canvas.copy()
 
@@ -626,13 +625,14 @@ def hair_front(sp, cx, hy):
 def spoon_arm(P, cx, base, col, skin):
     cx += P["adx"]; base += P["ady"]
     piece(tube([(cx + 112, base - 640), (cx + 190, base - 700), (cx + 245, base - 815)], 50, 42), col)
-    soft(mask(ell(u(cx + 290), u(base - 1060), u(140), u(140))), hx("d4a3ff"), u(65), 0.95)
+    if not P.get("dead"):
+        soft(mask(ell(u(cx + 290), u(base - 1060), u(140), u(140))), hx("d4a3ff"), u(65), 0.95)
     piece(tube([(cx + 268, base - 830), (cx + 280, base - 920), (cx + 290, base - 990)], 22, 18), hx("e8eef6"), k=0.7, lw=2)
     piece(blob([(cx + 290, base - 1140), (cx + 340, base - 1100), (cx + 345, base - 1030), (cx + 312, base - 985), (cx + 268, base - 985),
                 (cx + 238, base - 1030), (cx + 242, base - 1100)]), hx("e8eef6"), k=0.66, lw=2)
-    soft(mask(ell(u(cx + 291), u(base - 1062), u(28), u(44))), hx("b45cff"), u(5))
-    soft(mask(ell(u(cx + 291), u(base - 1062), u(13), u(22))), (255, 255, 255), u(9))
-    for i in range(9):
+    soft(mask(ell(u(cx + 291), u(base - 1062), u(28), u(44))), hx("8d929c" if P.get("dead") else "b45cff"), u(5))
+    if not P.get("dead"): soft(mask(ell(u(cx + 291), u(base - 1062), u(13), u(22))), (255, 255, 255), u(9))
+    for i in range(0 if P.get("dead") else 9):
         a = i * 0.7 + 0.3; rr = 120 + (i % 3) * 32
         x, y, z = cx + 291 + rr * math.cos(a), base - 1062 + rr * math.sin(a), (13 + (i % 3) * 7) * P["tw"](i)
         q = [(x, y - z), (x + z, y), (x, y + z), (x - z, y)]
@@ -664,11 +664,15 @@ def _draw_char(name, P, x, y):
     X = lambda v: cx + v * bw
     dress = sp["top"] == "dress"
     for q in (-1, 1):
-        piece(tube([(X(q * 40), base - 330), (X(q * 44), (base + foot) / 2 - 200), (X(q * 48), foot - 80)], 46 if dress else 60 * min(bw, 1.15), 42 if dress else 48), PAN)
-        sx = X(q * 48) + q * 8
+        ph = P.get("step")
+        fx_, fy_ = (0, 0) if ph is None else (58 * math.cos(ph + (q > 0) * math.pi), -max(0, 62 * math.sin(ph + (q > 0) * math.pi)))
+        foot0, foot = foot, foot + fy_
+        piece(tube([(X(q * 40), base - 330), (X(q * 44) + fx_ * .6 + (14 if ph is not None else 0), (base + foot0) / 2 - 200 + fy_ * .6), (X(q * 48) + fx_, foot - 80)], 46 if dress else 60 * min(bw, 1.15), 42 if dress else 48), PAN)
+        sx = X(q * 48) + q * 8 + fx_
         shoe = hx("f6f6f6") if name in ("kid", "lily") else hx("4a3328")
         piece(mask(rrect(u(sx - 52), u(foot - 84), u(sx + 54), u(foot - 24), u(30))), shoe, k=0.8)
         piece(mask(rrect(u(sx - 52), u(foot - 38), u(sx + 54), u(foot - 24), u(7))), TOP if name in ("kid", "lily") else dark(shoe, .6), rim=False, lw=2)
+        foot = foot0
     hx0, hy = cx + P["hdx"], base - 880 + P["hdy"]
     if sp["hair"] in ("long",):
         hair_back(sp, hx0, hy)
@@ -904,7 +908,11 @@ def make_set(name):
     global canvas
     canvas = Image.new("RGB", (W, H), (255, 255, 255))
     if name == "street":
-        return draw_bg()
+        draw_bg()
+        for x, y, k in ((300, 1222, 1.05), (690, 1222, 1.05), (495, 1212, 1.3)):
+            small_house(x, y, k)
+        canvas = canvas.filter(ImageFilter.GaussianBlur(u(1.6)))
+        return canvas.copy()
     SETS[name]()
     canvas = canvas.filter(ImageFilter.GaussianBlur(u(1.6)))      # slight depth of field
     return canvas.copy()
@@ -912,3 +920,68 @@ def make_set(name):
 
 def shadow(x, y=1750, w=200):
     soft(mask(ell(u(x), u(y - 18), u(w), u(30))), (60, 40, 40), u(16), .45)
+
+
+# ====================================================================== CAT (sitting, facing us; ~900 tall at size 1)
+def draw_cat(P, x, y, size=1.0):
+    global S
+    keep = S; S = S * size
+    try:
+        _cat(P, x / size, y / size)
+    finally:
+        S = keep
+
+
+def small_house(x, y, k=1.0):
+    piece(_r(x - 75 * k, y - 60 * k, x + 75 * k, y + 60 * k, 6), hx("fff1d6"), lw=3)
+    piece(_q([(x - 98 * k, y - 55 * k), (x, y - 135 * k), (x + 98 * k, y - 55 * k)]), hx("d1495b"), lw=3)
+    comp(hx("8a5a3c"), _r(x - 18 * k, y + 5 * k, x + 18 * k, y + 60 * k, 5))
+    for q in (-1, 1): comp(hx("8fd3f4"), _r(x + q * 46 * k - 14 * k, y - 25 * k, x + q * 46 * k + 14 * k, y + 5 * k, 3))
+
+
+def _cat(P, cx, base):
+    t, mode, mo = P["t"], P.get("mouth", "meow"), P.get("mo", .5)
+    C, L_, D = hx("8f97b8"), hx("f5efe6"), hx("666d92")
+    w = 40 * math.sin(t * 3)
+    piece(tube([(cx + 190, base - 70), (cx + 330, base - 120), (cx + 350 + w * .5, base - 290), (cx + 300 + w, base - 400)], 78, 54), C)
+    piece(blob([(cx - 130, base - 520), (cx + 130, base - 520), (cx + 225, base - 230), (cx + 235, base - 40), (cx + 120, base - 8), (cx - 120, base - 8), (cx - 235, base - 40), (cx - 225, base - 230)]), C)
+    comp(L_, blob([(cx - 70, base - 470), (cx + 70, base - 470), (cx + 105, base - 220), (cx, base - 90), (cx - 105, base - 220)]))
+    for q in (-1, 1):
+        piece(mask(ell(u(cx + q * 82), u(base - 42), u(70), u(42))), L_, lw=3)
+        for a in (-20, 8): ln([(cx + q * 82 + a, base - 34), (cx + q * 82 + a, base - 12)], 5, LINE)
+    hy = base - 640 + 6 * math.sin(t * 5)
+    for q in (-1, 1):
+        piece(blob([(cx + q * 95, hy - 165), (cx + q * 200, hy - 305), (cx + q * 212, hy - 180), (cx + q * 225, hy - 60)]), C)
+        comp(hx("ffb3c1"), blob([(cx + q * 132, hy - 170), (cx + q * 188, hy - 255), (cx + q * 196, hy - 165), (cx + q * 190, hy - 110)]))
+    head = blob([(cx - 235, hy), (cx - 200, hy - 140), (cx - 80, hy - 200), (cx + 80, hy - 200), (cx + 200, hy - 140), (cx + 235, hy), (cx + 185, hy + 125), (cx, hy + 175), (cx - 185, hy + 125)])
+    piece(head, C, k=.8)
+    for a, l in ((-50, 60), (0, 85), (50, 60)): ln([(cx + a, hy - 188), (cx + a * .8, hy - 188 + l)], 20, D)
+    for q in (-1, 1):
+        for d in (0, 36): ln([(cx + q * 222, hy + 5 + d), (cx + q * 172, hy + 12 + d)], 15, D)
+    comp(L_, ImageChops.multiply(mask(lambda d: [ell(u(cx - 55), u(hy + 72), u(82), u(66))(d), ell(u(cx + 55), u(hy + 72), u(82), u(66))(d), ell(u(cx), u(hy + 125), u(90), u(52))(d)]), head))
+    big = mode == "shock"
+    for q in (-1, 1):
+        ex, ey = cx + q * 105, hy - 22
+        e = mask(ell(u(ex), u(ey), u(58), u(62)))
+        comp(LINE, grow(e, 5 * S)); comp((255, 255, 255) if big else hx("ffe98a"), e)
+        if not big: grad_fill(e, hx("f6b73c"), hx("fff0a0"), u(ey - 60), u(ey + 60))
+        comp((25, 18, 28), mask(ell(u(ex), u(ey + 4), u(13 if big else 34), u(15 if big else 46))))
+        comp((255, 255, 255), mask(ell(u(ex - 14), u(ey - 20), u(6 if big else 14), u(6 if big else 16))))
+        if P.get("angry"): ln([(ex - q * 62, ey - 48), (ex + q * 50, ey - 84)], 17, D)
+        for d in (-14, 16): ln(qb((cx + q * 135, hy + 66 + d), (cx + q * 215, hy + 50 + d * 1.6), (cx + q * 300, hy + 62 + d * 2.4)), 5, (255, 255, 255))
+    h = 26 + 105 * mo
+    if mo > .08:
+        m = blob([(cx - 78, hy + 72), (cx, hy + 62), (cx + 78, hy + 72), (cx + 60, hy + 72 + h * .8), (cx, hy + 80 + h), (cx - 60, hy + 72 + h * .8)])
+        comp(LINE, grow(m, 4 * S)); comp(hx("8c1d2b"), m)
+        comp(hx("ff7b8a"), ImageChops.multiply(mask(ell(u(cx), u(hy + 80 + h), u(48), u(h * .42))), m))
+        for q in (-1, 1): comp((255, 255, 255), ImageChops.multiply(_q([(cx + q * 30, hy + 60), (cx + q * 58, hy + 60), (cx + q * 45, hy + 104)]), m))
+    ln(qb((cx - 52, hy + 72), (cx - 28, hy + 92), (cx, hy + 62)), 7, LINE); ln(qb((cx, hy + 62), (cx + 28, hy + 92), (cx + 52, hy + 72)), 7, LINE)
+    piece(blob([(cx - 24, hy + 30), (cx + 24, hy + 30), (cx, hy + 58)]), hx("ff8fa3"), lw=3, rim=False)
+    # what it is eating, chewed away bite by bite
+    k = P.get("left", 1)
+    if P.get("paper") and k > .05:
+        piece(_q([(cx - 55, hy + 95), (cx + 55, hy + 85), (cx + 62, hy + 95 + 150 * k), (cx - 48, hy + 105 + 150 * k)]), hx("fffdf5"), k=.9, lw=3, rim=False)
+        for i in range(int(5 * k)): ln([(cx - 36, hy + 122 + i * 26), (cx + 40, hy + 118 + i * 26)], 6, hx("7a8fc9"))
+    if P.get("house") and k > .05: small_house(cx, hy + 160, .95 * (.45 + .55 * k))
+    for q in ((-1, 1) if (P.get("house") or P.get("paper")) else ()):
+        piece(tube([(cx + q * 150, base - 400), (cx + q * 190, base - 440), (cx + q * 96, hy + 205)], 82, 74), C); piece(mask(ell(u(cx + q * 88), u(hy + 200), u(46), u(42))), L_, lw=3)
