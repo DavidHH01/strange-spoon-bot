@@ -17,24 +17,8 @@ jobs:
       - run: sudo apt-get install -y espeak-ng ffmpeg >/dev/null
       - name: Chatterbox
         run: |
-          pip install -q chatterbox-tts
+          pip install -q chatterbox-tts kokoro==0.9.4 soundfile
           mkdir -p out && python blocky/voicetest/gen.py
-      - name: Kokoro reference (other voices, normal speed)
-        run: |
-          pip install -q kokoro==0.9.4 soundfile
-          python - <<'PY'
-          import numpy as np, soundfile as sf
-          from kokoro import KPipeline
-          p = KPipeline(lang_code="a")
-          lines = ["My spoon just switched off gravity!", "Now everything floats... except me.", "So what should the spoon change next?"]
-          for v in ("am_puck", "am_fenrir", "am_michael"):
-              a = []
-              for ln in lines:
-                  for r in p(ln, voice=v, speed=1.05):
-                      a.append(r.audio.numpy())
-                  a.append(np.zeros(6000))
-              sf.write(f"out/kokoro_{v}.wav", np.concatenate(a), 24000)
-          PY
       - name: Publish
         run: |
           for f in out/*.wav; do ffmpeg -loglevel error -y -i $f -b:a 128k ${f%.wav}.mp3; done
