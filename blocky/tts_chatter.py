@@ -44,7 +44,7 @@ def main():
         info = ta.info(dst)
         dur = info.num_frames / info.sample_rate
         segs, _ = wh.transcribe(dst, word_timestamps=True, language="en", initial_prompt=ln["text"])
-        words = [{"w": x.word.strip(), "s": round(x.start, 3), "e": round(x.end, 3)} for s in segs for x in (s.words or [])]
+        words = [{"w": x.word.strip().strip(".,!?;:\"…"), "s": round(x.start, 3), "e": round(x.end, 3)} for s in segs for x in (s.words or [])]
         if not words:   # fallback: spread words by length
             toks = ln["text"].split(); tot = sum(len(t) for t in toks); t0 = 0.0
             for t in toks:
