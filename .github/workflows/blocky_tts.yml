@@ -14,8 +14,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: sudo apt-get install -y espeak-ng >/dev/null && pip install -q "kokoro>=0.9.4" soundfile
-      - run: python blocky/tts.py blocky/test_story.json tts_out am_puck am_michael am_eric am_liam am_adam am_echo
+      - run: sudo apt-get install -y espeak-ng >/dev/null && pip install -q torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu && pip install -q kokoro==0.9.4 soundfile
+      - run: python blocky/tts.py blocky/test_story.json tts_out am_puck
       - name: Publish to the blocky-out branch
         run: |
           git config user.name "bot"; git config user.email "bot@users.noreply.github.com"
