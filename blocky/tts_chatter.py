@@ -8,7 +8,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import torch, torchaudio as ta
 from align import align
 from chatterbox.tts import ChatterboxTTS
-from faster_whisper import WhisperModel
 
 EXAG, CFG, SEMIS = 0.8, 0.35, 3
 
@@ -27,7 +26,11 @@ def main():
     os.makedirs(out, exist_ok=True)
     st = json.load(open(story))
     m = ChatterboxTTS.from_pretrained(device="cpu")
-    wh = WhisperModel("base.en", device="cpu", compute_type="int8")
+    try:
+        from faster_whisper import WhisperModel
+        wh = WhisperModel("base.en", device="cpu", compute_type="int8")
+    except Exception as e:
+        wh = None; print("WARNING whisper unavailable, caption times estimated:", e, flush=True)
     timing = []
     for ln in st["lines"]:
         i = int(ln["id"])
@@ -45,8 +48,13 @@ def main():
         os.replace(dst + ".t.wav", dst)
         info = ta.info(dst)
         dur = info.num_frames / info.sample_rate
-        segs, _ = wh.transcribe(dst, word_timestamps=True, language="en", initial_prompt=ln["text"])
-        words = [{"w": x.word.strip().strip(".,!?;:\"…"), "s": round(x.start, 3), "e": round(x.end, 3)} for s in segs for x in (s.words or [])]
+        words = []
+        try:      # without whisper the words are spread over the line: captions a bit less exact, never a lost video
+            if wh:
+                segs, _ = wh.transcribe(dst, word_timestamps=True, language="en", initial_prompt=ln["text"])
+                words = [{"w": x.word.strip().strip(".,!?;:\"…"), "s": round(x.start, 3), "e": round(x.end, 3)} for s in segs for x in (s.words or [])]
+        except Exception as e:
+            words = []; print("WARNING whisper failed on line", i, e, flush=True)
         words = align(ln["text"], words, dur - float(ln.get("pause", 0.04)))
         timing.append({"id": i, "dur": round(dur, 3), "words": words})
         print(f"line {i}: {dur:.2f}s {len(words)} words", flush=True)

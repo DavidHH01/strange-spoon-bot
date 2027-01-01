@@ -40,18 +40,18 @@ def main():
     ya = build("youtubeAnalytics", "v2", credentials=cr, cache_discovery=False)
     drive = build("drive", "v3", credentials=cr, cache_discovery=False)
 
-    ch = yt.channels().list(part="snippet,statistics,contentDetails", mine=True).execute()["items"][0]
+    ch = yt.channels().list(part="snippet,statistics,contentDetails", mine=True).execute(num_retries=5)["items"][0]
     end = dt.date.today()
     start = end - dt.timedelta(days=28)
     q = dict(ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat())
     mets = "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,subscribersGained,subscribersLost"
 
-    total = rows(ya.reports().query(metrics=mets, **q).execute())
-    daily = rows(ya.reports().query(metrics="views,subscribersGained", dimensions="day", sort="day", **q).execute())
-    per = rows(ya.reports().query(metrics=mets, dimensions="video", sort="-views", maxResults=200, **q).execute())
+    total = rows(ya.reports().query(metrics=mets, **q).execute(num_retries=5))
+    daily = rows(ya.reports().query(metrics="views,subscribersGained", dimensions="day", sort="day", **q).execute(num_retries=5))
+    per = rows(ya.reports().query(metrics=mets, dimensions="video", sort="-views", maxResults=200, **q).execute(num_retries=5))
     try:
         traffic = rows(ya.reports().query(metrics="views", dimensions="insightTrafficSourceType",
-                                          sort="-views", **q).execute())
+                                          sort="-views", **q).execute(num_retries=5))
     except Exception as e:  # not available for every channel
         traffic = [{"error": str(e)[:200]}]
 
@@ -59,7 +59,7 @@ def main():
     info = {}
     ids = [r["video"] for r in per]
     for i in range(0, len(ids), 50):
-        for v in yt.videos().list(part="snippet,contentDetails", id=",".join(ids[i:i + 50])).execute()["items"]:
+        for v in yt.videos().list(part="snippet,contentDetails", id=",".join(ids[i:i + 50])).execute(num_retries=5)["items"]:
             d = secs(v["contentDetails"]["duration"])
             info[v["id"]] = dict(title=v["snippet"]["title"], published=v["snippet"]["publishedAt"][:16],
                                  seconds=d, kind="short" if d <= 180 else "long")
@@ -95,7 +95,7 @@ def main():
         for r in recent:
             try:
                 res = yt.commentThreads().list(part="snippet", videoId=r["video"], order="relevance",
-                                               maxResults=20, textFormat="plainText").execute()
+                                               maxResults=20, textFormat="plainText").execute(num_retries=5)
             except Exception as e:
                 if "insufficient" in str(e).lower() or "403" in str(e):
                     raise
@@ -120,12 +120,12 @@ def main():
     for name, body, mime in (("analytics_report.txt", report, "text/plain"),
                              ("analytics.json", json.dumps(data, indent=1), "application/json")):
         old = drive.files().list(q=f"'{root}' in parents and name='{name}' and trashed=false",
-                                 fields="files(id)").execute().get("files", [])
+                                 fields="files(id)").execute(num_retries=5).get("files", [])
         media = MediaIoBaseUpload(io.BytesIO(body.encode()), mimetype=mime)
         if old:
-            drive.files().update(fileId=old[0]["id"], media_body=media).execute()
+            drive.files().update(fileId=old[0]["id"], media_body=media).execute(num_retries=5)
         else:
-            drive.files().create(body={"name": name, "parents": [root]}, media_body=media, fields="id").execute()
+            drive.files().create(body={"name": name, "parents": [root]}, media_body=media, fields="id").execute(num_retries=5)
 
 
 if __name__ == "__main__":

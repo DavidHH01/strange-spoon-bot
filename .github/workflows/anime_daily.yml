@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -q google-api-python-client google-auth pillow numpy
+      - run: pip install -q uv && uv pip install -q --system --exclude-newer 2026-12-31T00:00:00Z google-api-python-client google-auth pillow numpy
       - id: find
         run: python blocky/pipeline.py find work
       - name: Check the story
@@ -42,7 +42,9 @@ jobs:
         if: steps.find.outputs.found == 'true'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null
-          python -m venv /tmp/tts && /tmp/tts/bin/pip install -q chatterbox-tts faster-whisper
+          # every library frozen as of 2026-12-31 (last good run), so a new release can never break the channel
+          pip install -q uv && uv venv -q --seed --python "$(which python)" /tmp/tts
+          uv pip install -q --python /tmp/tts/bin/python --exclude-newer 2026-12-31T00:00:00Z chatterbox-tts==0.1.7 faster-whisper==1.2.1
           /tmp/tts/bin/python blocky/tts_chatter.py work/story.json work/voice
       - name: Draw
         if: steps.find.outputs.found == 'true'
